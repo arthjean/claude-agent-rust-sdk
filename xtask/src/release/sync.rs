@@ -297,6 +297,10 @@ mod tests {
 
     /// A copy the policy tests no longer find word for word would make the
     /// next `upstream-sync` fail; this checkout must hold every one.
+    ///
+    /// The pin is read from the index, as the policy tests read it, so the
+    /// check also holds between `upstream-sync`, which stages the new pin,
+    /// and the commit that records it.
     #[test]
     fn every_upstream_copy_is_in_this_checkout() {
         let repo = Repo {
@@ -306,7 +310,7 @@ mod tests {
             sdk: repo.library_constant(repo::SDK_CONSTANT).unwrap(),
             cli: repo.library_constant(repo::CLI_CONSTANT).unwrap(),
             commit: repo
-                .git(&["rev-parse", &format!("HEAD:{}", repo::UPSTREAM)])
+                .git(&["rev-parse", &format!(":{}", repo::UPSTREAM)])
                 .unwrap()
                 .trim()
                 .to_owned(),
