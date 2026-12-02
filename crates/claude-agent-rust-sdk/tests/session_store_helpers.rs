@@ -22,7 +22,9 @@ use claude_agent_rust_sdk::{
 };
 use serde_json::{Value, json};
 
-use common::transcripts::{Project, assistant, conversation, new_id, user, write_lines};
+use common::transcripts::{
+    Project, assistant, conversation, new_id, parallel_subagent_transcript, user, write_lines,
+};
 
 fn entry(value: Value) -> SessionStoreEntry {
     value.as_object().cloned().unwrap()
@@ -1944,4 +1946,47 @@ async fn a_session_listed_twice_by_the_store_fills_both_slots_of_the_page() {
             .unwrap();
     let ids: Vec<&str> = infos.iter().map(|info| info.session_id.as_str()).collect();
     assert_eq!(ids, [id.as_str(), id.as_str()]);
+}
+
+#[tokio::test]
+async fn a_parallel_subagent_turn_read_from_a_store_keeps_every_call_and_result() {
+    let project = Project::new();
+    let key = project_key_for_directory(Some(project.path()));
+    let id = new_id();
+    let main = conversation(&id, "hello", json!({}));
+    let lines = parallel_subagent_transcript(&id, 3, &[0, 1, 2], Some("result-0"));
+    project.write(&id, &main);
+    write_lines(
+        &project
+            .dir
+            .join(&id)
+            .join("subagents")
+            .join("agent-abc.jsonl"),
+        &lines,
+    );
+    let store = InMemorySessionStore::new();
+    let session = SessionKey::new(key.as_str(), id.as_str());
+    let main: Vec<SessionStoreEntry> = main.into_iter().map(entry).collect();
+    store.append(&session, &main).await.unwrap();
+    let lines: Vec<SessionStoreEntry> = lines.into_iter().map(entry).collect();
+    store
+        .append(&session.clone().with_subpath("subagents/agent-abc"), &lines)
+        .await
+        .unwrap();
+
+    let options = || SessionMessagesOptions::new().directory(project.path());
+    let from_store = get_subagent_messages_from_store(&store, &id, "abc", options())
+        .await
+        .unwrap();
+    let uuids: Vec<&str> = from_store
+        .iter()
+        .map(|message| message.uuid.as_str())
+        .collect();
+    assert_eq!(
+        uuids,
+        [
+            "prompt", "call-0", "call-1", "call-2", "result-1", "result-2", "result-0", "answer"
+        ]
+    );
+    assert_eq!(from_store, get_subagent_messages(&id, "abc", options()));
 }

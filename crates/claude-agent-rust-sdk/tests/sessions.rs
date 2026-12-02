@@ -18,7 +18,8 @@ use serde_json::{Value, json};
 
 use common::transcripts::{
     LongPair, Project, assistant, canonical, config_dir, conversation, foreign_project_dir, new_id,
-    projects_dir, python_dumps, session_recording, set_mtime, type_first, user, write_lines,
+    parallel_subagent_transcript, projects_dir, python_dumps, session_recording, set_mtime,
+    type_first, user, write_lines,
 };
 
 fn ids(sessions: &[SdkSessionInfo]) -> Vec<String> {
@@ -1675,4 +1676,96 @@ fn transcripts_written_with_python_spacing_read_as_compact_ones_do() {
     let spaced_chain = read(&spaced_id);
     assert!(spaced_chain.len() >= 2, "{spaced_chain:?}");
     assert_eq!(spaced_chain, read(&compact_id));
+}
+
+/// Writes `lines` as the transcript of subagent `abc` of a new session and
+/// reads it back with `options`.
+fn read_subagent(
+    lines_for: impl Fn(&str) -> Vec<Value>,
+    limit_offset: Option<(usize, usize)>,
+) -> Vec<SessionMessage> {
+    let project = Project::new();
+    let (id, subagents) = session_with_subagents_dir(&project);
+    write_lines(&subagents.join("agent-abc.jsonl"), &lines_for(&id));
+    std::fs::write(
+        subagents.join("agent-abc.meta.json"),
+        r#"{"toolUseId": "toolu_parent"}"#,
+    )
+    .unwrap();
+    let mut options = SessionMessagesOptions::new().directory(project.path());
+    if let Some((limit, offset)) = limit_offset {
+        options = options.limit(limit).offset(offset);
+    }
+    get_subagent_messages(&id, "abc", options)
+}
+
+#[test]
+fn a_parallel_subagent_turn_keeps_its_three_tool_calls_and_results() {
+    for result_order in [[0, 1, 2], [2, 1, 0], [1, 2, 0], [0, 2, 1]] {
+        let last_result = format!("result-{}", result_order[2]);
+        let messages = read_subagent(
+            |id| parallel_subagent_transcript(id, 3, &result_order, Some(&last_result)),
+            None,
+        );
+        let context = format!("result order {result_order:?}");
+        let mut expected = vec!["prompt", "call-0", "call-1", "call-2"];
+        let results: Vec<String> = result_order
+            .iter()
+            .map(|index| format!("result-{index}"))
+            .collect();
+        expected.extend(results.iter().map(String::as_str));
+        expected.push("answer");
+        assert_eq!(uuids(&messages), expected, "{context}");
+        assert_eq!(
+            block_ids(&messages, "tool_use", "id"),
+            ["toolu_0", "toolu_1", "toolu_2"],
+            "{context}"
+        );
+        assert!(
+            messages
+                .iter()
+                .all(|message| message.parent_tool_use_id.as_deref() == Some("toolu_parent")),
+            "{context}"
+        );
+    }
+}
+
+#[test]
+fn a_parallel_subagent_turn_that_ends_the_transcript_keeps_every_result() {
+    let messages = read_subagent(
+        |id| parallel_subagent_transcript(id, 2, &[1, 0], None),
+        None,
+    );
+    assert_eq!(
+        uuids(&messages),
+        ["prompt", "call-0", "call-1", "result-1", "result-0"]
+    );
+}
+
+#[test]
+fn subagent_pagination_counts_the_recovered_tool_calls_and_results() {
+    let messages = read_subagent(
+        |id| parallel_subagent_transcript(id, 3, &[0, 1, 2], Some("result-2")),
+        Some((2, 1)),
+    );
+    assert_eq!(uuids(&messages), ["call-0", "call-1"]);
+    let messages = read_subagent(
+        |id| parallel_subagent_transcript(id, 3, &[0, 1, 2], Some("result-2")),
+        Some((3, 4)),
+    );
+    assert_eq!(uuids(&messages), ["result-0", "result-1", "result-2"]);
+}
+
+#[test]
+fn a_parent_cycle_in_a_subagent_transcript_ends_the_read() {
+    let messages = read_subagent(
+        |id| {
+            vec![
+                user("u1", Some("a1"), id, Value::from("task")),
+                assistant("a1", Some("u1"), id, "done"),
+            ]
+        },
+        None,
+    );
+    assert_eq!(uuids(&messages), ["u1", "a1"]);
 }

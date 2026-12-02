@@ -309,3 +309,48 @@ pub fn session_recording(project_dir: &Path, cwd: &Path, prompt: &str) -> String
     write_lines(&project_dir.join(format!("{id}.jsonl")), &lines);
     id
 }
+
+/// A subagent transcript of agent `abc`: a prompt, one response that runs
+/// `tools` tools in parallel (one assistant entry per call, sharing
+/// `message.id`), their results in `result_order`, each naming its own call
+/// as parent, and, when `answer_parent` is set, an answer continuing from
+/// that entry. The transcript forks at the parallel turn.
+pub fn parallel_subagent_transcript(
+    session_id: &str,
+    tools: usize,
+    result_order: &[usize],
+    answer_parent: Option<&str>,
+) -> Vec<Value> {
+    let mut lines = vec![user("prompt", None, session_id, Value::from("read them"))];
+    for index in 0..tools {
+        let previous = if index == 0 {
+            "prompt".to_owned()
+        } else {
+            format!("call-{}", index - 1)
+        };
+        lines.push(json!({
+            "type": "assistant", "uuid": format!("call-{index}"), "parentUuid": previous,
+            "sessionId": session_id, "timestamp": format!("2026-01-01T00:00:01.{index:03}Z"),
+            "message": {"id": "msg_parallel", "role": "assistant", "content": [
+                {"type": "tool_use", "id": format!("toolu_{index}"), "name": "Read", "input": {}}
+            ]},
+        }));
+    }
+    for (position, index) in result_order.iter().enumerate() {
+        lines.push(json!({
+            "type": "user", "uuid": format!("result-{index}"), "parentUuid": format!("call-{index}"),
+            "sessionId": session_id, "timestamp": format!("2026-01-01T00:00:02.{position:03}Z"),
+            "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": format!("toolu_{index}"), "content": "ok"}
+            ]},
+        }));
+    }
+    if let Some(parent) = answer_parent {
+        lines.push(assistant("answer", Some(parent), session_id, "done"));
+    }
+    for line in &mut lines {
+        line["isSidechain"] = Value::Bool(true);
+        line["agentId"] = Value::from("abc");
+    }
+    lines
+}

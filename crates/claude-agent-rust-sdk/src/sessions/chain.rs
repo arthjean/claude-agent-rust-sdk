@@ -460,8 +460,11 @@ pub(crate) fn entries_to_session_messages(
     paginate(messages, limit, offset)
 }
 
-/// The chain of a subagent transcript, which is linear: from the last user
-/// or assistant entry back to the root.
+/// The chain of a subagent transcript, which is linear apart from parallel
+/// tool turns: from the last user or assistant entry back to the root,
+/// with the tool calls and results of a parallel turn that the walk left
+/// out put back by [`recover_orphaned_parallel_tool_results`], as for a
+/// main transcript.
 fn build_subagent_chain(entries: &[Entry]) -> Vec<&Entry> {
     let by_uuid = index_by_uuid(entries);
     let Some(leaf) = entries
@@ -471,7 +474,8 @@ fn build_subagent_chain(entries: &[Entry]) -> Vec<&Entry> {
     else {
         return Vec::new();
     };
-    walk_to_root(leaf, &by_uuid).0
+    let (chain, mut seen) = walk_to_root(leaf, &by_uuid);
+    recover_orphaned_parallel_tool_results(&by_uuid, chain, &mut seen)
 }
 
 /// The user and assistant messages of a subagent transcript, paginated,

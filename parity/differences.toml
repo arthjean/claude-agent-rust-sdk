@@ -844,3 +844,12 @@ category = "python-defect"
 reason = "CLI 2.1.334 returns the exact directory and every verified prefix directory. The reading rule is that of upstream's unmerged `origin/fix/long-path-session-dirs` (`ef7e096`), which scans the whole file for `cwd` where the CLI reads 64 KiB and finds every directory the CLI finds; the branch keeps only the first verified directory, where this crate keeps them all, as the CLI does. Remove this entry when an upstream tag brings the fix."
 test = "crates/claude-agent-rust-sdk/tests/session_mutations.rs::deleting_from_a_long_project_never_resolves_a_project_sharing_its_prefix"
 
+[behavior.subagent-parallel-tool-calls]
+summary = "A subagent turn that ran tools in parallel"
+python = "The subagent chain is a plain `parentUuid` walk from the last message, which keeps one branch of the fork a parallel turn leaves: the other tool calls and their results are lost."
+rust = "The calls and results the walk left out are put back, as for a main transcript, on disk and from a session store; pagination counts them."
+ref = "src/claude_agent_sdk/_internal/sessions.py:1497-1511"
+anchor = 'current = by_uuid.get(parent) if parent else None'
+category = "python-defect"
+reason = "The CLI writes one assistant entry per tool call, so the walk alone shows part of what the subagent did. The fix is upstream's unmerged `origin/fix/subagent-parallel-tool-reads` (`ace61b6`), and TS 0.3.333 runs the same recovery on subagent reads. Remove this entry when an upstream tag brings the fix."
+test = "crates/claude-agent-rust-sdk/tests/sessions.rs::a_parallel_subagent_turn_keeps_its_three_tool_calls_and_results"

@@ -54,6 +54,10 @@
 //!   sessions. Listing (worktrees included), reading, and every mutation
 //!   go through this one lookup. The reading rule is that of upstream's
 //!   unmerged `fix/long-path-session-dirs` branch.
+//! - A subagent turn that ran tools in parallel is read whole, every call
+//!   and result, as a main transcript is; Python's plain walk keeps one
+//!   branch of the fork. This is upstream's unmerged
+//!   `fix/subagent-parallel-tool-reads` branch.
 
 mod chain;
 mod disk;

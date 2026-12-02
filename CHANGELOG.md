@@ -9,6 +9,7 @@
 ### Fixed
 
 - Session operations called with a project path whose sanitized name is over 200 characters no longer reach another project that shares its first 200: a directory named by that prefix under another hash is used only when its transcripts record the path. `list_sessions`, `get_session_info`, `get_session_messages`, the subagent reads, `rename_session`, `tag_session`, `delete_session`, `fork_session`, and `import_session_to_store` all resolve the project this way, and a listing reads every such directory, as the CLI does.
+- `get_subagent_messages` and `get_subagent_messages_from_store` return every tool call and result of a subagent turn that ran tools in parallel, instead of one branch of it.
 
 ## 0.3.0 - 2026-11-21
 
