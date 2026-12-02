@@ -256,3 +256,56 @@ pub fn conversation(session_id: &str, prompt: &str, tail: Value) -> Vec<Value> {
     }
     lines
 }
+
+/// A working directory as the SDK resolves it: the real path, without the
+/// Windows verbatim prefix.
+pub fn canonical(path: &Path) -> String {
+    let real = std::fs::canonicalize(path).unwrap();
+    let real = real.to_string_lossy();
+    real.strip_prefix(r"\\?\").unwrap_or(&real).to_owned()
+}
+
+/// Two working directories, `<base>/<210 x>/alpha` and `.../beta`, whose
+/// project directory names share the 200-unit prefix and differ only in
+/// their hash suffix.
+pub struct LongPair {
+    pub base: TempDir,
+    pub alpha: PathBuf,
+    pub beta: PathBuf,
+}
+
+impl LongPair {
+    pub fn new() -> Self {
+        let base = tempfile::tempdir().unwrap();
+        let parent = base.path().join("x".repeat(210));
+        let (alpha, beta) = (parent.join("alpha"), parent.join("beta"));
+        std::fs::create_dir_all(&alpha).unwrap();
+        std::fs::create_dir_all(&beta).unwrap();
+        let (alpha_key, beta_key) = (
+            project_key_for_directory(Some(&alpha)),
+            project_key_for_directory(Some(&beta)),
+        );
+        assert_eq!(alpha_key[..200], beta_key[..200]);
+        Self { base, alpha, beta }
+    }
+}
+
+/// The project directory an older CLI build gives `directory`: the 200-unit
+/// prefix of its name and a hash suffix this crate does not compute.
+pub fn foreign_project_dir(directory: &Path, suffix: &str) -> PathBuf {
+    let key = project_key_for_directory(Some(directory));
+    assert!(key.len() > 200);
+    let project_dir = projects_dir().join(format!("{}-{suffix}", &key[..200]));
+    std::fs::create_dir_all(&project_dir).unwrap();
+    project_dir
+}
+
+/// Writes a conversation whose first entry records `cwd`, as the CLI
+/// writes it, and returns the session id.
+pub fn session_recording(project_dir: &Path, cwd: &Path, prompt: &str) -> String {
+    let id = new_id();
+    let mut lines = conversation(&id, prompt, json!({}));
+    lines[0]["cwd"] = Value::from(canonical(cwd));
+    write_lines(&project_dir.join(format!("{id}.jsonl")), &lines);
+    id
+}

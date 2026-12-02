@@ -6,6 +6,10 @@
 
 - Upstream moved to Python SDK 0.2.189 and CLI 2.1.332.
 
+### Fixed
+
+- Session operations called with a project path whose sanitized name is over 200 characters no longer reach another project that shares its first 200: a directory named by that prefix under another hash is used only when its transcripts record the path. `list_sessions`, `get_session_info`, `get_session_messages`, the subagent reads, `rename_session`, `tag_session`, `delete_session`, `fork_session`, and `import_session_to_store` all resolve the project this way, and a listing reads every such directory, as the CLI does.
+
 ## 0.3.0 - 2026-11-21
 
 Upstream: Python SDK 0.2.187, CLI 2.1.330

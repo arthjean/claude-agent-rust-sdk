@@ -11,8 +11,7 @@ use super::chain::{
 };
 use super::lite::{parse_session_info_from_lite, read_session_lite};
 use super::paths::{
-    MAX_SANITIZED_LENGTH, canonicalize_path, find_project_dir, projects_dir, sanitize_path,
-    subdirectories, worktree_paths,
+    canonicalize_path, find_project_dirs, fold_case, projects_dir, subdirectories, worktree_paths,
 };
 use super::{
     ListSessionsOptions, SdkSessionInfo, SessionMessage, SessionMessagesOptions, validate_uuid,
@@ -60,31 +59,19 @@ pub(crate) fn sort_and_paginate(
     paginate(sessions, limit, offset)
 }
 
-fn fold_case(name: &str) -> String {
-    if cfg!(windows) {
-        name.to_lowercase()
-    } else {
-        name.to_owned()
-    }
-}
-
 fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
 
-fn single_project(canonical: &str, limit: Option<usize>, offset: usize) -> Vec<SdkSessionInfo> {
-    let Some(project_dir) = find_project_dir(canonical) else {
-        return Vec::new();
-    };
-    sort_and_paginate(
-        read_sessions_from_dir(&project_dir, Some(canonical)),
-        limit,
-        offset,
-    )
-}
-
+/// Lists the sessions of a project and, when `include_worktrees` is set
+/// and its repository has other worktrees, of each worktree.
+///
+/// Every path resolves through [`find_project_dirs`], as
+/// [`get_session_info`] and the mutations resolve it, so a listing never
+/// shows a session that an operation called with the same directory cannot
+/// find. A directory reached from two paths is read once.
 fn list_sessions_for_project(
     directory: &Path,
     limit: Option<usize>,
@@ -97,41 +84,18 @@ fn list_sessions_for_project(
     } else {
         Vec::new()
     };
-    if worktrees.len() <= 1 {
-        return single_project(&canonical, limit, offset);
-    }
-    let Some(directories) = projects_dir(None).and_then(|projects| subdirectories(&projects))
-    else {
-        return single_project(&canonical, limit, offset);
+    let paths = if worktrees.len() <= 1 {
+        vec![canonical]
+    } else {
+        std::iter::once(canonical).chain(worktrees).collect()
     };
-
-    let mut indexed: Vec<(String, String)> = worktrees
-        .into_iter()
-        .map(|worktree| {
-            let prefix = fold_case(&sanitize_path(&worktree));
-            (worktree, prefix)
-        })
-        .collect();
-    indexed.sort_by_key(|item| std::cmp::Reverse(item.1.len()));
-
     let mut sessions = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    if let Some(own) = find_project_dir(&canonical) {
-        seen.insert(fold_case(&file_name(&own)));
-        sessions.extend(read_sessions_from_dir(&own, Some(&canonical)));
-    }
-    for directory in directories {
-        let name = fold_case(&file_name(&directory));
-        if seen.contains(&name) {
-            continue;
-        }
-        let matched = indexed.iter().find(|(_, prefix)| {
-            name == *prefix
-                || (prefix.len() >= MAX_SANITIZED_LENGTH && name.starts_with(&format!("{prefix}-")))
-        });
-        if let Some((worktree, _)) = matched {
-            sessions.extend(read_sessions_from_dir(&directory, Some(worktree)));
-            seen.insert(name);
+    for path in &paths {
+        for project_dir in find_project_dirs(path) {
+            if seen.insert(fold_case(&file_name(&project_dir))) {
+                sessions.extend(read_sessions_from_dir(&project_dir, Some(path)));
+            }
         }
     }
     sort_and_paginate(deduplicate_by_session_id(sessions), limit, offset)
@@ -192,8 +156,8 @@ pub fn list_sessions(options: ListSessionsOptions) -> Vec<SdkSessionInfo> {
 }
 
 /// The project directories a session of `directory` may live in: its own,
-/// then those of the other git worktrees. Without a directory, every
-/// project directory.
+/// then those of the other git worktrees, each resolved by
+/// [`find_project_dirs`]. Without a directory, every project directory.
 ///
 /// The worktrees are listed only when the caller looks past its own
 /// directory, so a session found there costs no `git` call.
@@ -203,13 +167,18 @@ pub(crate) fn candidate_project_dirs(
     match directory {
         Some(directory) if !directory.as_os_str().is_empty() => {
             let canonical = canonicalize_path(directory);
-            let own = find_project_dir(&canonical).map(|own| (own, Some(canonical.clone())));
+            let own: Vec<_> = find_project_dirs(&canonical)
+                .into_iter()
+                .map(|own| (own, Some(canonical.clone())))
+                .collect();
             let worktrees = std::iter::once(canonical).flat_map(|canonical| {
                 worktree_paths(&canonical)
                     .into_iter()
                     .filter(move |worktree| *worktree != canonical)
-                    .filter_map(|worktree| {
-                        find_project_dir(&worktree).map(|project_dir| (project_dir, Some(worktree)))
+                    .flat_map(|worktree| {
+                        find_project_dirs(&worktree)
+                            .into_iter()
+                            .map(move |project_dir| (project_dir, Some(worktree.clone())))
                     })
             });
             Box::new(own.into_iter().chain(worktrees))

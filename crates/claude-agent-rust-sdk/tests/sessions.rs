@@ -17,8 +17,8 @@ use claude_agent_rust_sdk::{
 use serde_json::{Value, json};
 
 use common::transcripts::{
-    Project, assistant, config_dir, conversation, new_id, projects_dir, python_dumps, set_mtime,
-    type_first, user, write_lines,
+    LongPair, Project, assistant, canonical, config_dir, conversation, foreign_project_dir, new_id,
+    projects_dir, python_dumps, session_recording, set_mtime, type_first, user, write_lines,
 };
 
 fn ids(sessions: &[SdkSessionInfo]) -> Vec<String> {
@@ -359,12 +359,8 @@ fn long_paths_fall_back_to_the_prefix_lookup() {
     std::fs::create_dir_all(&long).unwrap();
     let key = project_key_for_directory(Some(&long));
     assert!(key.len() > 200);
-    let other_hash = projects_dir().join(format!("{}-differenthash", &key[..200]));
-    let id = new_id();
-    write_lines(
-        &other_hash.join(format!("{id}.jsonl")),
-        &conversation(&id, "long", json!({})),
-    );
+    let other_hash = foreign_project_dir(&long, "differenthash");
+    let id = session_recording(&other_hash, &long, "long");
     assert_eq!(
         ids(&list_sessions(
             ListSessionsOptions::new()
@@ -377,6 +373,107 @@ fn long_paths_fall_back_to_the_prefix_lookup() {
         get_session_messages(&id, SessionMessagesOptions::new().directory(&long)).len(),
         2
     );
+}
+
+#[test]
+fn a_long_project_never_lists_or_reads_a_session_of_a_project_sharing_its_prefix() {
+    let pair = LongPair::new();
+    let alpha_id = session_recording(
+        &foreign_project_dir(&pair.alpha, "bunaaa"),
+        &pair.alpha,
+        "alpha",
+    );
+    let beta_id = session_recording(
+        &foreign_project_dir(&pair.beta, "bunbbb"),
+        &pair.beta,
+        "beta",
+    );
+    let listed = |directory: &Path| {
+        ids(&list_sessions(
+            ListSessionsOptions::new()
+                .directory(directory)
+                .include_worktrees(false),
+        ))
+    };
+    assert_eq!(listed(&pair.beta), std::slice::from_ref(&beta_id));
+    assert_eq!(listed(&pair.alpha), std::slice::from_ref(&alpha_id));
+    assert!(get_session_info(&alpha_id, Some(&pair.beta)).is_none());
+    assert!(get_session_info(&beta_id, Some(&pair.beta)).is_some());
+    assert!(
+        get_session_messages(
+            &alpha_id,
+            SessionMessagesOptions::new().directory(&pair.beta)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        get_session_messages(
+            &alpha_id,
+            SessionMessagesOptions::new().directory(&pair.alpha)
+        )
+        .len(),
+        2
+    );
+}
+
+#[test]
+fn subagents_of_a_session_stored_under_another_hash_are_read_from_its_directory() {
+    let pair = LongPair::new();
+    let alpha_dir = foreign_project_dir(&pair.alpha, "bunaaa");
+    let beta_dir = foreign_project_dir(&pair.beta, "bunbbb");
+    session_recording(&alpha_dir, &pair.alpha, "alpha");
+    let beta_id = session_recording(&beta_dir, &pair.beta, "beta");
+    write_lines(
+        &beta_dir
+            .join(&beta_id)
+            .join("subagents")
+            .join("agent-b1.jsonl"),
+        &agent_transcript(&beta_id),
+    );
+    assert_eq!(list_subagents(&beta_id, Some(&pair.beta)), ["b1"]);
+    assert_eq!(
+        get_subagent_messages(
+            &beta_id,
+            "b1",
+            SessionMessagesOptions::new().directory(&pair.beta)
+        )
+        .len(),
+        2
+    );
+    assert!(list_subagents(&beta_id, Some(&pair.alpha)).is_empty());
+}
+
+#[test]
+fn the_exact_and_a_verified_other_hash_directory_are_listed_together() {
+    let pair = LongPair::new();
+    let exact = projects_dir().join(project_key_for_directory(Some(&pair.alpha)));
+    let other = foreign_project_dir(&pair.alpha, "bunaaa");
+    let in_exact = new_id();
+    write_lines(
+        &exact.join(format!("{in_exact}.jsonl")),
+        &conversation(&in_exact, "exact", json!({})),
+    );
+    let in_other = session_recording(&other, &pair.alpha, "other");
+    let both = new_id();
+    let stale = exact.join(format!("{both}.jsonl"));
+    write_lines(&stale, &conversation(&both, "stale copy", json!({})));
+    set_mtime(&stale, 100);
+    let mut fresh = conversation(&both, "fresh copy", json!({}));
+    fresh[0]["cwd"] = Value::from(canonical(&pair.alpha));
+    write_lines(&other.join(format!("{both}.jsonl")), &fresh);
+
+    let listed = list_sessions(
+        ListSessionsOptions::new()
+            .directory(&pair.alpha)
+            .include_worktrees(false),
+    );
+    let mut found = ids(&listed);
+    found.sort();
+    let mut expected = vec![in_exact, in_other, both.clone()];
+    expected.sort();
+    assert_eq!(found, expected, "one entry per session id");
+    let kept = listed.iter().find(|session| session.session_id == both);
+    assert_eq!(kept.unwrap().summary, "fresh copy");
 }
 
 fn git(directory: &Path, args: &[&str]) {
@@ -448,6 +545,69 @@ fn worktrees_are_listed_together_and_deduplicated() {
         get_session_info(&in_linked, Some(&main)).unwrap().summary,
         "linked"
     );
+}
+
+/// A repository at `<base>/main` with a linked worktree at the `alpha` of
+/// a [`LongPair`] under `base`. Git for Windows refuses such long paths
+/// without `core.longpaths`, so the tests that use it run elsewhere only.
+#[cfg(not(windows))]
+fn repository_with_a_long_worktree() -> (LongPair, PathBuf) {
+    let pair = LongPair::new();
+    let main = pair.base.path().join("main");
+    std::fs::create_dir(&main).unwrap();
+    git(&main, &["init", "--quiet"]);
+    git(&main, &["commit", "--quiet", "--allow-empty", "-m", "init"]);
+    std::fs::remove_dir(&pair.alpha).unwrap();
+    git(
+        &main,
+        &["worktree", "add", "--quiet", &pair.alpha.to_string_lossy()],
+    );
+    (pair, main)
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_worktree_listing_leaves_out_a_sibling_that_records_another_path() {
+    let (pair, main) = repository_with_a_long_worktree();
+    let in_main = session_recording(
+        &projects_dir().join(project_key_for_directory(Some(&main))),
+        &main,
+        "main",
+    );
+    let in_worktree = session_recording(
+        &foreign_project_dir(&pair.alpha, "bunh4sh"),
+        &pair.alpha,
+        "worktree",
+    );
+    let in_sibling = session_recording(
+        &foreign_project_dir(&pair.beta, "bunzzz"),
+        &pair.beta,
+        "sibling",
+    );
+    let mut found = ids(&list_sessions(ListSessionsOptions::new().directory(&main)));
+    found.sort();
+    let mut expected = vec![in_main, in_worktree];
+    expected.sort();
+    assert_eq!(found, expected);
+    assert!(get_session_info(&in_sibling, Some(&main)).is_none());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_worktree_listing_and_the_session_lookup_agree_on_the_directories() {
+    let (pair, main) = repository_with_a_long_worktree();
+    let exact = projects_dir().join(project_key_for_directory(Some(&pair.alpha)));
+    session_recording(&exact, &pair.alpha, "exact");
+    session_recording(
+        &foreign_project_dir(&pair.alpha, "bunh4sh"),
+        &pair.alpha,
+        "older build",
+    );
+    let listed = list_sessions(ListSessionsOptions::new().directory(&main));
+    assert_eq!(listed.len(), 2);
+    for session in listed {
+        assert!(get_session_info(&session.session_id, Some(&main)).is_some());
+    }
 }
 
 #[test]

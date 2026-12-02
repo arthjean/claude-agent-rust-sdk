@@ -7,7 +7,10 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
+use serde_json::{Map, Value};
 use unicode_normalization::UnicodeNormalization;
+
+use super::lite::read_session_lite;
 
 const CONFIG_DIR_VARIABLE: &str = "CLAUDE_CONFIG_DIR";
 
@@ -53,16 +56,22 @@ fn to_base36(mut value: u64) -> String {
     digits.iter().rev().collect()
 }
 
-/// Makes a path safe as a directory name: every unit outside
-/// `[a-zA-Z0-9]` becomes `-`, and a name over 200 units is cut and suffixed
-/// with `-` and the hash of the unsanitized path.
-pub(crate) fn sanitize_path(name: &str) -> String {
-    let sanitized: String = code_units(name)
+/// The sanitized form of a path before any cut: every UTF-16 unit outside
+/// `[a-zA-Z0-9]` becomes `-`.
+fn full_sanitize(name: &str) -> String {
+    code_units(name)
         .map(|unit| match u8::try_from(unit) {
             Ok(byte) if byte.is_ascii_alphanumeric() => char::from(byte),
             _ => '-',
         })
-        .collect();
+        .collect()
+}
+
+/// Makes a path safe as a directory name: every unit outside
+/// `[a-zA-Z0-9]` becomes `-`, and a name over 200 units is cut and suffixed
+/// with `-` and the hash of the unsanitized path.
+pub(crate) fn sanitize_path(name: &str) -> String {
+    let sanitized = full_sanitize(name);
     if sanitized.len() <= MAX_SANITIZED_LENGTH {
         return sanitized;
     }
@@ -180,37 +189,153 @@ fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     }
 }
 
-/// Finds the project directory of a canonical path under `projects`.
-///
-/// For a name over 200 units the hash suffix may not match the one the CLI
-/// computed, so the lookup falls back to the first directory whose name is
-/// the 200-unit prefix followed by `-`.
-pub(crate) fn find_project_dir_in(projects: &Path, project_path: &str) -> Option<PathBuf> {
-    let sanitized = sanitize_path(project_path);
-    let exact = projects.join(&sanitized);
-    if exact.is_dir() {
-        return Some(exact);
+/// A directory name as the platform compares it: without case on Windows,
+/// byte for byte elsewhere, as the CLI does.
+pub(crate) fn fold_case(name: &str) -> String {
+    if cfg!(windows) {
+        name.to_lowercase()
+    } else {
+        name.to_owned()
     }
-    if sanitized.len() <= MAX_SANITIZED_LENGTH {
-        return None;
-    }
-    let prefix = format!("{}-", &sanitized[..MAX_SANITIZED_LENGTH]);
-    std::fs::read_dir(projects)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.is_dir()
-                && path
-                    .file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with(&prefix))
-        })
 }
 
-/// [`find_project_dir_in`] under the projects directory of the
+/// Finds the project directories of a canonical path under `projects`, as
+/// the CLI does.
+///
+/// The exact directory comes first when it exists, taken without reading
+/// its transcripts. For a sanitized name over 200 units the hash suffix may
+/// differ from the one this crate computes (older CLI builds hashed with
+/// `Bun.hash`), so every other directory named by the 200-unit prefix
+/// followed by `-` is a candidate, and it is kept only when one of its
+/// transcripts records `project_path` (see [`dir_belongs_to_project`]):
+/// two long paths can share the prefix. Candidates are sorted by name,
+/// without case on Windows and byte for byte elsewhere.
+pub(crate) fn find_project_dirs_in(projects: &Path, project_path: &str) -> Vec<PathBuf> {
+    let sanitized = sanitize_path(project_path);
+    let exact = projects.join(&sanitized);
+    let mut found: Vec<PathBuf> = Vec::new();
+    if exact.is_dir() {
+        found.push(exact);
+    }
+    if sanitized.len() <= MAX_SANITIZED_LENGTH {
+        return found;
+    }
+    let prefix = fold_case(&format!("{}-", &sanitized[..MAX_SANITIZED_LENGTH]));
+    let exact_name = fold_case(&sanitized);
+    let Ok(entries) = std::fs::read_dir(projects) else {
+        return found;
+    };
+    let mut candidates: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = fold_case(&entry.file_name().to_string_lossy());
+            (name.starts_with(&prefix) && name != exact_name).then(|| (name, entry.path()))
+        })
+        .filter(|(_, path)| path.is_dir())
+        .collect();
+    candidates.sort();
+    found.extend(
+        candidates
+            .into_iter()
+            .map(|(_, path)| path)
+            .filter(|path| dir_belongs_to_project(path, project_path)),
+    );
+    found
+}
+
+/// [`find_project_dirs_in`] under the projects directory of the
 /// environment.
-pub(crate) fn find_project_dir(project_path: &str) -> Option<PathBuf> {
-    find_project_dir_in(&projects_dir(None)?, project_path)
+pub(crate) fn find_project_dirs(project_path: &str) -> Vec<PathBuf> {
+    projects_dir(None)
+        .map(|projects| find_project_dirs_in(&projects, project_path))
+        .unwrap_or_default()
+}
+
+/// Whether a transcript of `project_dir` records `project_path`.
+///
+/// Each `.jsonl` file in the directory is read in turn; one that is
+/// unreadable or records no path is passed over. The recorded path is
+/// normalized to NFC, sanitized without the 200-unit cut, and compared
+/// with the sanitized project path, without case on Windows only. A
+/// directory with no recorded path does not belong to the project.
+fn dir_belongs_to_project(project_dir: &Path, project_path: &str) -> bool {
+    let wanted = fold_case(&full_sanitize(project_path));
+    let Ok(entries) = std::fs::read_dir(project_dir) else {
+        return false;
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "jsonl")
+                && path.is_file()
+        })
+        .filter_map(|path| read_session_project_path(&path))
+        .any(|cwd| fold_case(&full_sanitize(&nfc(&cwd))) == wanted)
+}
+
+/// The project path a transcript was written under, when it records one.
+///
+/// That is the `relocatedCwd` of the last `relocated` entry in the last
+/// 64 KiB (the CLI's `/cd` leaves the first path on earlier entries),
+/// otherwise the first top-level string `cwd`, scanning the file line by
+/// line: a long first prompt can push that line past the first 64 KiB.
+/// Only top-level keys count, because tool inputs and results nest
+/// objects that can hold the same keys earlier in the line.
+///
+/// Differs from the CLI, which looks for `cwd` in the first 64 KiB only,
+/// and follows the reading rule of upstream's
+/// `origin/fix/long-path-session-dirs` (`ef7e096`), which finds every
+/// directory the CLI finds.
+fn read_session_project_path(path: &Path) -> Option<String> {
+    use std::io::BufRead as _;
+
+    let lite = read_session_lite(path)?;
+    let relocated = lite
+        .tail
+        .split('\n')
+        .rev()
+        .filter(|line| line.contains("\"relocatedCwd\""))
+        .find_map(|line| {
+            let entry = parse_entry(line.as_bytes())?;
+            (entry.get("type").and_then(Value::as_str) == Some("relocated"))
+                .then(|| entry.get("relocatedCwd")?.as_str().map(str::to_owned))
+                .flatten()
+        });
+    if relocated.is_some() {
+        return relocated;
+    }
+    let mut reader = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line).ok()? == 0 {
+            return None;
+        }
+        if !contains(&line, b"\"cwd\"") {
+            continue;
+        }
+        if let Some(cwd) =
+            parse_entry(&line).and_then(|entry| entry.get("cwd")?.as_str().map(str::to_owned))
+        {
+            return Some(cwd);
+        }
+    }
+}
+
+/// One transcript line as a JSON object, or `None` when it is not one.
+fn parse_entry(line: &[u8]) -> Option<Map<String, Value>> {
+    match crate::transport::framing::parse_json(&String::from_utf8_lossy(line)) {
+        Ok(Value::Object(entry)) => Some(entry),
+        _ => None,
+    }
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
 }
 
 /// The directories directly under `directory`, in the order of the
@@ -498,15 +623,260 @@ mod tests {
         );
     }
 
+    fn long_path(leaf: &str) -> String {
+        format!("/{}/{leaf}", "x".repeat(210))
+    }
+
+    /// A directory named as an older CLI build names `project_path`: the
+    /// 200-unit prefix and a hash suffix of its own.
+    fn foreign_dir(projects: &Path, project_path: &str, suffix: &str) -> PathBuf {
+        let sanitized = sanitize_path(project_path);
+        assert!(sanitized.len() > MAX_SANITIZED_LENGTH);
+        let directory = projects.join(format!("{}-{suffix}", &sanitized[..MAX_SANITIZED_LENGTH]));
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    fn write_transcript(directory: &Path, name: &str, lines: &[serde_json::Value]) {
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        std::fs::write(directory.join(name), text).unwrap();
+    }
+
+    fn recording(directory: &Path, cwd: &str) {
+        write_transcript(
+            directory,
+            "s.jsonl",
+            &[serde_json::json!({"type": "user", "message": {"content": "hi"}, "cwd": cwd})],
+        );
+    }
+
     #[test]
     fn prefix_fallback_finds_a_directory_with_another_hash() {
         let root = tempfile::tempdir().unwrap();
         let long = format!("/{}", "z".repeat(240));
-        let prefix = &sanitize_path(&long)[..MAX_SANITIZED_LENGTH];
-        let other = root.path().join(format!("{prefix}-otherhash"));
+        let other = foreign_dir(root.path(), &long, "otherhash");
+        recording(&other, &long);
+        assert_eq!(find_project_dirs_in(root.path(), &long), [other]);
+        assert!(find_project_dirs_in(root.path(), "/short").is_empty());
+    }
+
+    #[test]
+    fn an_empty_fallback_directory_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let long = format!("/{}", "z".repeat(240));
+        foreign_dir(root.path(), &long, "otherhash");
+        assert!(find_project_dirs_in(root.path(), &long).is_empty());
+    }
+
+    #[test]
+    fn the_exact_directory_comes_first_without_reading_its_transcripts() {
+        let root = tempfile::tempdir().unwrap();
+        let alpha = long_path("alpha");
+        let exact = root.path().join(sanitize_path(&alpha));
+        std::fs::create_dir(&exact).unwrap();
+        write_transcript(
+            &exact,
+            "s.jsonl",
+            &[serde_json::json!({"cwd": "/elsewhere"})],
+        );
+        let other = foreign_dir(root.path(), &alpha, "bunh4sh");
+        recording(&other, &alpha);
+        assert_eq!(find_project_dirs_in(root.path(), &alpha), [exact, other]);
+
+        let short = root.path().join(sanitize_path("/short"));
+        std::fs::create_dir(&short).unwrap();
+        assert_eq!(find_project_dirs_in(root.path(), "/short"), [short]);
+    }
+
+    #[test]
+    fn a_short_path_without_its_exact_directory_has_none() {
+        let root = tempfile::tempdir().unwrap();
+        let sibling = root.path().join("-short-other");
+        std::fs::create_dir(&sibling).unwrap();
+        recording(&sibling, "/short");
+        assert!(find_project_dirs_in(root.path(), "/short").is_empty());
+    }
+
+    #[test]
+    fn two_long_paths_sharing_the_prefix_resolve_to_their_own_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let (alpha, beta) = (long_path("alpha"), long_path("beta"));
+        assert_eq!(
+            sanitize_path(&alpha)[..MAX_SANITIZED_LENGTH],
+            sanitize_path(&beta)[..MAX_SANITIZED_LENGTH]
+        );
+        let alpha_dir = foreign_dir(root.path(), &alpha, "bunaaa");
+        let beta_dir = foreign_dir(root.path(), &beta, "bunbbb");
+        recording(&alpha_dir, &alpha);
+        recording(&beta_dir, &beta);
+        assert_eq!(find_project_dirs_in(root.path(), &alpha), [alpha_dir]);
+        assert_eq!(find_project_dirs_in(root.path(), &beta), [beta_dir]);
+    }
+
+    #[test]
+    fn a_relocated_stamp_outranks_a_stale_first_cwd() {
+        let root = tempfile::tempdir().unwrap();
+        let alpha = long_path("alpha");
+        let directory = foreign_dir(root.path(), &alpha, "bunh4sh");
+        write_transcript(
+            &directory,
+            "s.jsonl",
+            &[
+                serde_json::json!({"type": "user", "cwd": "/somewhere/else"}),
+                serde_json::json!({"type": "relocated", "relocatedCwd": alpha}),
+            ],
+        );
+        assert_eq!(find_project_dirs_in(root.path(), &alpha), [directory]);
+        assert!(find_project_dirs_in(root.path(), "/somewhere/else").is_empty());
+    }
+
+    #[test]
+    fn a_relocated_stamp_or_cwd_nested_in_a_tool_payload_does_not_count() {
+        let root = tempfile::tempdir().unwrap();
+        let (alpha, beta) = (long_path("alpha"), long_path("beta"));
+        let directory = foreign_dir(root.path(), &alpha, "bunh4sh");
+        write_transcript(
+            &directory,
+            "stamp.jsonl",
+            &[
+                serde_json::json!({"type": "user", "cwd": alpha}),
+                serde_json::json!({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "input": {"type": "relocated", "relocatedCwd": beta}}
+                ]}}),
+            ],
+        );
+        assert!(find_project_dirs_in(root.path(), &beta).is_empty());
+        assert_eq!(
+            find_project_dirs_in(root.path(), &alpha),
+            std::slice::from_ref(&directory)
+        );
+
+        std::fs::remove_file(directory.join("stamp.jsonl")).unwrap();
+        write_transcript(
+            &directory,
+            "nested.jsonl",
+            &[
+                serde_json::json!({"type": "summary", "toolUseResult": {"cwd": beta}}),
+                serde_json::json!({"type": "user", "toolUseResult": {"cwd": beta}, "cwd": alpha}),
+            ],
+        );
+        assert!(find_project_dirs_in(root.path(), &beta).is_empty());
+        assert_eq!(
+            find_project_dirs_in(root.path(), &alpha),
+            std::slice::from_ref(&directory)
+        );
+
+        std::fs::remove_file(directory.join("nested.jsonl")).unwrap();
+        write_transcript(
+            &directory,
+            "only-nested.jsonl",
+            &[serde_json::json!({"type": "user", "toolUseResult": {"cwd": alpha}})],
+        );
+        assert!(find_project_dirs_in(root.path(), &alpha).is_empty());
+    }
+
+    #[test]
+    fn a_first_cwd_past_the_first_64_kib_still_verifies() {
+        let root = tempfile::tempdir().unwrap();
+        let (alpha, beta) = (long_path("alpha"), long_path("beta"));
+        let directory = foreign_dir(root.path(), &alpha, "bunh4sh");
+        write_transcript(
+            &directory,
+            "s.jsonl",
+            &[
+                serde_json::json!({"type": "user", "message": {"content": "x".repeat(100_000)}, "cwd": alpha}),
+                serde_json::json!({"type": "user", "cwd": beta}),
+            ],
+        );
+        assert_eq!(find_project_dirs_in(root.path(), &alpha), [directory]);
+        assert!(
+            find_project_dirs_in(root.path(), &beta).is_empty(),
+            "scanning stops at the first top-level cwd"
+        );
+    }
+
+    #[test]
+    fn a_directory_whose_transcripts_record_no_path_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let alpha = long_path("alpha");
+        let directory = foreign_dir(root.path(), &alpha, "bunh4sh");
+        write_transcript(
+            &directory,
+            "s.jsonl",
+            &[serde_json::json!({"type": "user", "message": {"content": "hi"}})],
+        );
+        std::fs::write(directory.join("empty.jsonl"), "").unwrap();
+        assert!(find_project_dirs_in(root.path(), &alpha).is_empty());
+    }
+
+    #[test]
+    fn an_unparseable_or_unreadable_transcript_is_passed_over() {
+        let root = tempfile::tempdir().unwrap();
+        let alpha = long_path("alpha");
+        let directory = foreign_dir(root.path(), &alpha, "bunh4sh");
+        std::fs::write(
+            directory.join("a-broken.jsonl"),
+            format!("{{\"cwd\":{}\n", "[".repeat(200_000)),
+        )
+        .unwrap();
+        std::fs::create_dir(directory.join("b-dir.jsonl")).unwrap();
+        recording(&directory, &alpha);
+        assert_eq!(find_project_dirs_in(root.path(), &alpha), [directory]);
+    }
+
+    #[test]
+    fn verified_prefix_directories_follow_the_exact_one_sorted_by_name() {
+        let root = tempfile::tempdir().unwrap();
+        let alpha = long_path("alpha");
+        let exact = root.path().join(sanitize_path(&alpha));
+        std::fs::create_dir(&exact).unwrap();
+        let upper = foreign_dir(root.path(), &alpha, "Bbb");
+        let lower = foreign_dir(root.path(), &alpha, "aaa");
+        recording(&upper, &alpha);
+        recording(&lower, &alpha);
+        let expected = if cfg!(windows) {
+            [exact, lower, upper]
+        } else {
+            [exact, upper, lower]
+        };
+        assert_eq!(find_project_dirs_in(root.path(), &alpha), expected);
+    }
+
+    #[test]
+    fn a_recorded_cwd_is_normalized_to_nfc_before_the_full_compare() {
+        let root = tempfile::tempdir().unwrap();
+        let composed = long_path("caf\u{e9}");
+        let decomposed = long_path("cafe\u{301}");
+        assert_ne!(full_sanitize(&composed), full_sanitize(&decomposed));
+        let directory = foreign_dir(root.path(), &composed, "bunh4sh");
+        recording(&directory, &decomposed);
+        assert_eq!(find_project_dirs_in(root.path(), &composed), [directory]);
+
+        let truncated = format!("{}-", &sanitize_path(&composed)[..MAX_SANITIZED_LENGTH]);
+        let other = root.path().join(format!("{truncated}zzz"));
         std::fs::create_dir(&other).unwrap();
-        assert_eq!(find_project_dir_in(root.path(), &long), Some(other));
-        assert_eq!(find_project_dir_in(root.path(), "/short"), None);
+        recording(&other, &long_path("cafe"));
+        assert!(!find_project_dirs_in(root.path(), &composed).contains(&other));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_compare_ignores_case_on_windows() {
+        let root = tempfile::tempdir().unwrap();
+        let alpha = long_path("alpha");
+        let directory = foreign_dir(root.path(), &alpha, "bunh4sh");
+        recording(&directory, &long_path("ALPHA"));
+        assert_eq!(find_project_dirs_in(root.path(), &alpha), [directory]);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_compare_keeps_case_off_windows() {
+        let root = tempfile::tempdir().unwrap();
+        let alpha = long_path("alpha");
+        let directory = foreign_dir(root.path(), &alpha, "bunh4sh");
+        recording(&directory, &long_path("ALPHA"));
+        assert!(find_project_dirs_in(root.path(), &alpha).is_empty());
     }
 
     #[test]

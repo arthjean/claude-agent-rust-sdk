@@ -14,7 +14,10 @@ use claude_agent_rust_sdk::{
 };
 use serde_json::{Value, json};
 
-use common::transcripts::{Project, assistant, conversation, new_id, read_lines, user};
+use common::transcripts::{
+    LongPair, Project, assistant, conversation, foreign_project_dir, new_id, read_lines,
+    session_recording, user,
+};
 
 fn transcript(project: &Project, id: &str) -> Vec<Value> {
     let ids: Vec<String> = (0..4).map(|_| new_id()).collect();
@@ -715,4 +718,90 @@ fn titles_tags_and_forks_are_written_with_raw_utf8_as_the_cli_writes() {
     let forked = std::fs::read_to_string(project.transcript(&fork.session_id)).unwrap();
     assert!(forked.contains("caf\u{e9} \u{1f600}"), "{forked}");
     assert!(!forked.contains("\\u"), "{forked}");
+}
+
+/// Alpha's session, stored under a hash this crate does not compute, and the
+/// bytes of its transcript.
+fn alpha_session(pair: &LongPair) -> (String, std::path::PathBuf, Vec<u8>) {
+    let alpha_dir = foreign_project_dir(&pair.alpha, "bunaaa");
+    let id = session_recording(&alpha_dir, &pair.alpha, "alpha");
+    let transcript = alpha_dir.join(format!("{id}.jsonl"));
+    std::fs::create_dir_all(alpha_dir.join(&id).join("subagents")).unwrap();
+    let bytes = std::fs::read(&transcript).unwrap();
+    (id, transcript, bytes)
+}
+
+#[test]
+fn deleting_from_a_long_project_never_resolves_a_project_sharing_its_prefix() {
+    let pair = LongPair::new();
+    let (alpha_id, transcript, _) = alpha_session(&pair);
+    for with_beta_session in [false, true] {
+        if with_beta_session {
+            session_recording(
+                &foreign_project_dir(&pair.beta, "bunbbb"),
+                &pair.beta,
+                "beta",
+            );
+        }
+        let error = delete_session(&alpha_id, Some(&pair.beta)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::SessionNotFound);
+        assert!(transcript.is_file());
+        assert!(transcript.with_extension("").is_dir());
+    }
+}
+
+#[test]
+fn renaming_or_tagging_from_a_long_project_leaves_a_project_sharing_its_prefix_unchanged() {
+    let pair = LongPair::new();
+    let (alpha_id, transcript, bytes) = alpha_session(&pair);
+    for with_beta_session in [false, true] {
+        if with_beta_session {
+            session_recording(
+                &foreign_project_dir(&pair.beta, "bunbbb"),
+                &pair.beta,
+                "beta",
+            );
+        }
+        assert_eq!(
+            rename_session(&alpha_id, "stolen", Some(&pair.beta))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::SessionNotFound
+        );
+        assert_eq!(
+            tag_session(&alpha_id, Some("stolen"), Some(&pair.beta))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::SessionNotFound
+        );
+        assert_eq!(std::fs::read(&transcript).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn forking_from_a_long_project_never_copies_a_session_of_a_project_sharing_its_prefix() {
+    let pair = LongPair::new();
+    let (alpha_id, transcript, bytes) = alpha_session(&pair);
+    let alpha_dir = transcript.parent().unwrap().to_path_buf();
+    let files = || std::fs::read_dir(&alpha_dir).unwrap().count();
+    let before = files();
+    let error = fork_session(&alpha_id, ForkSessionOptions::new().directory(&pair.beta))
+        .map(|_| ())
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::SessionNotFound);
+    assert_eq!(files(), before);
+    assert_eq!(std::fs::read(&transcript).unwrap(), bytes);
+    fork_session(&alpha_id, ForkSessionOptions::new().directory(&pair.alpha)).unwrap();
+    assert_eq!(files(), before + 1);
+}
+
+#[test]
+fn a_long_project_deletes_its_own_session_stored_under_another_hash() {
+    let pair = LongPair::new();
+    let beta_dir = foreign_project_dir(&pair.beta, "bunbbb");
+    let beta_id = session_recording(&beta_dir, &pair.beta, "beta");
+    let (_, alpha_transcript, _) = alpha_session(&pair);
+    delete_session(&beta_id, Some(&pair.beta)).unwrap();
+    assert!(!beta_dir.join(format!("{beta_id}.jsonl")).exists());
+    assert!(alpha_transcript.is_file());
 }

@@ -833,3 +833,14 @@ anchor = 'bucket.extend(item.entries)'
 category = "rust-more-robust"
 reason = "`SessionStoreEntry` is a JSON object, as for import (`[behavior.import-non-object-lines]`); a value that cannot be one has nothing to store."
 test = "crates/claude-agent-rust-sdk/tests/transcript_mirror.rs::a_mirrored_entry_that_is_not_an_object_is_left_out_and_the_others_are_stored"
+
+[behavior.long-path-project-dirs-verified]
+summary = "The project directories of a path whose sanitized name is over 200 units"
+python = "When the exact directory is missing, the first directory named by the 200-unit prefix and `-` is taken, unchecked, so two long paths sharing the prefix read, rename, tag, and delete each other's sessions. Listing with worktrees matches prefixes on its own, also unchecked."
+rust = "The exact directory comes first, then every other directory named by the prefix whose transcripts record the path (the last `relocated` stamp of the last 64 KiB, else the first top-level `cwd`, normalized to NFC, compared in full, without case on Windows only), sorted by name; every listing, read, and mutation, worktrees included, goes through this one lookup."
+ref = "src/claude_agent_sdk/_internal/sessions.py:175-184"
+anchor = 'if entry.is_dir() and entry.name.startswith(prefix + "-"):'
+category = "python-defect"
+reason = "CLI 2.1.334 returns the exact directory and every verified prefix directory. The reading rule is that of upstream's unmerged `origin/fix/long-path-session-dirs` (`ef7e096`), which scans the whole file for `cwd` where the CLI reads 64 KiB and finds every directory the CLI finds; the branch keeps only the first verified directory, where this crate keeps them all, as the CLI does. Remove this entry when an upstream tag brings the fix."
+test = "crates/claude-agent-rust-sdk/tests/session_mutations.rs::deleting_from_a_long_project_never_resolves_a_project_sharing_its_prefix"
+

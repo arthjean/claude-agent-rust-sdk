@@ -46,6 +46,14 @@
 //! - Tag sanitization uses the Unicode tables of the dependencies
 //!   (Unicode 18), where Python uses those of its interpreter (15.1 on
 //!   Python 3.13): a character assigned since Unicode 15 is kept.
+//! - A project path whose sanitized name is over 200 units resolves to
+//!   its exact directory and every other directory named by the 200-unit
+//!   prefix whose transcripts record the path, as the CLI resolves it;
+//!   Python takes the first prefix match unchecked, so two long paths
+//!   sharing the prefix read, rename, tag, and delete each other's
+//!   sessions. Listing (worktrees included), reading, and every mutation
+//!   go through this one lookup. The reading rule is that of upstream's
+//!   unmerged `fix/long-path-session-dirs` branch.
 
 mod chain;
 mod disk;
