@@ -25,10 +25,10 @@
     {
       "id": "EP-018",
       "title": "Settings and permission answers the CLI can use",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P0",
       "stories_total": 3,
-      "stories_done": 0
+      "stories_done": 3
     },
     {
       "id": "EP-019",
@@ -126,39 +126,39 @@
       "id": "US-082",
       "title": "Merge the sandbox option into the settings' sandbox block",
       "epic": "EP-018",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P0",
       "size": "M",
       "blocked_by": [],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-02",
+      "completed_at": "2026-12-02",
+      "reviewed_at": "2026-12-02"
     },
     {
       "id": "US-083",
       "title": "Send one `--settings` when `extra_args` carries settings, and prove the merge",
       "epic": "EP-018",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P0",
       "size": "M",
       "blocked_by": [
         "US-082"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-02",
+      "completed_at": "2026-12-02",
+      "reviewed_at": "2026-12-02"
     },
     {
       "id": "US-084",
       "title": "Send the CLI's sentence for a blank deny message",
       "epic": "EP-018",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P0",
       "size": "S",
       "blocked_by": [],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-02",
+      "completed_at": "2026-12-02",
+      "reviewed_at": "2026-12-02"
     },
     {
       "id": "US-085",
