@@ -10,7 +10,7 @@ notices are reproduced as their licenses require.
 claude-agent-sdk-python
 https://github.com/anthropics/claude-agent-sdk-python
 Pinned as a git submodule at upstream/claude-agent-sdk-python, commit
-3184360393a92ca8a6ec7bbbdee571afd1ce1c56 (v0.2.187).
+6c1b03f920981a5e93efae884a31fadbfabb9418 (v0.2.189).
 
 The Rust crates in this repository are a port of this software: their
 behavior, data model, message texts, and tests are derived from it.

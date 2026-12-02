@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Upstream moved to Python SDK 0.2.189 and CLI 2.1.332.
+
 ## 0.3.0 - 2026-11-21
 
 Upstream: Python SDK 0.2.187, CLI 2.1.330
