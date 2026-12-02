@@ -65,6 +65,16 @@ combinations Python checks at connect that need no call to the session store,
 such as `can_use_tool` together with `permission_prompt_tool_name`; the store
 of `continue_conversation` is checked at connect, as in Python.
 
+The crate names itself to the CLI with `CLAUDE_CODE_ENTRYPOINT=sdk-rs`, where
+Python sends `sdk-py`. The CLI does not know `sdk-rs` yet, so a Rust session
+misses two things a Python session gets: from CLI 2.1.331, the per-model client
+settings, and from CLI 2.1.334, the auto-compact window of about 400,000
+tokens. To get the same window, set it yourself, with
+`.env_var("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400000")` or the
+`autoCompactWindow` setting. The per-model client settings have no workaround.
+[`validation/entrypoint-switches-2.1.334.md`](validation/entrypoint-switches-2.1.334.md)
+records both.
+
 ## Messages and content blocks
 
 Python tells message classes apart with `isinstance`. Rust has one `Message`

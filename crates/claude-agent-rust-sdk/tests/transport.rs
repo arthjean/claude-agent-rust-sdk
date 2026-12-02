@@ -307,6 +307,27 @@ async fn the_caller_can_override_the_entrypoint_and_the_session_state_request() 
     );
 }
 
+/// The workaround `docs/migration.md` gives for the auto-compact window that
+/// CLI 2.1.334 grants `sdk-py` but not `sdk-rs`.
+#[tokio::test]
+async fn the_auto_compact_window_set_by_the_caller_reaches_the_cli_next_to_the_sdk_rs_entrypoint() {
+    let names = ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CODE_ENTRYPOINT"];
+    let fake = Fake::new(json!({"report_env": names, "steps": [{"exit": 0}]}));
+    let options = fake
+        .options()
+        .env_var("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400000")
+        .build()
+        .unwrap();
+    let transport = SubprocessTransport::new(options);
+    transport.connect().await.unwrap();
+    let mut stream = transport.read_messages();
+    let reported = next_message(&mut stream).await["fake_env"].clone();
+    transport.close().await.unwrap();
+
+    assert_eq!(reported["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "400000");
+    assert_eq!(reported["CLAUDE_CODE_ENTRYPOINT"], "sdk-rs");
+}
+
 #[tokio::test]
 async fn a_missing_working_directory_is_a_connection_error() {
     let cwd = std::env::temp_dir().join("claude-agent-rust-sdk-missing-directory-9f3a");
