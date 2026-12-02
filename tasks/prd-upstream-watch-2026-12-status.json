@@ -17,10 +17,10 @@
     {
       "id": "EP-017",
       "title": "Session reads that agree with the CLI",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P0",
       "stories_total": 3,
-      "stories_done": 0
+      "stories_done": 3
     },
     {
       "id": "EP-018",
@@ -88,39 +88,39 @@
       "id": "US-079",
       "title": "Verify prefix-matched project directories against their transcripts",
       "epic": "EP-017",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P0",
       "size": "L",
       "blocked_by": [],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-02",
+      "completed_at": "2026-12-02",
+      "reviewed_at": "2026-12-02"
     },
     {
       "id": "US-080",
       "title": "Route every session operation through the verified lookup",
       "epic": "EP-017",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P0",
       "size": "M",
       "blocked_by": [
         "US-079"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-02",
+      "completed_at": "2026-12-02",
+      "reviewed_at": "2026-12-02"
     },
     {
       "id": "US-081",
       "title": "Keep every parallel tool call of a subagent transcript",
       "epic": "EP-017",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P0",
       "size": "S",
       "blocked_by": [],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-02",
+      "completed_at": "2026-12-02",
+      "reviewed_at": "2026-12-02"
     },
     {
       "id": "US-082",
