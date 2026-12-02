@@ -5,7 +5,14 @@ use serde_json::Value;
 
 use crate::suite;
 
-const THINKING_MODEL: &str = "claude-sonnet-4-5";
+/// A model that thinks on [`THINKING_PROMPT`] under adaptive thinking, as
+/// upstream's `origin/qing/swap-retiring-sonnet-4-5` branch pins it; the
+/// other tests run on the suite's pinned model.
+const THINKING_MODEL: &str = "claude-sonnet-5";
+
+/// A prompt that needs working out, so adaptive thinking does not skip it.
+const THINKING_PROMPT: &str =
+    "Without using any tools, work out step by step what 4827 * 3916 equals";
 
 fn stream_events(messages: &[Message]) -> Vec<&Value> {
     messages
@@ -22,9 +29,7 @@ fn stream_events(messages: &[Message]) -> Vec<&Value> {
 async fn partial_messages_arrive_as_stream_events() {
     let options = suite::options()
         .include_partial_messages(true)
-        .model(THINKING_MODEL)
         .max_turns(2)
-        .env_var("MAX_THINKING_TOKENS", "8000")
         .build()
         .unwrap();
 
@@ -69,12 +74,6 @@ async fn partial_messages_arrive_as_stream_events() {
     assert!(
         blocks
             .iter()
-            .any(|block| matches!(block, ContentBlock::Thinking(_))),
-        "no thinking block in the assistant messages"
-    );
-    assert!(
-        blocks
-            .iter()
             .any(|block| matches!(block, ContentBlock::Text(_))),
         "no text block in the assistant messages"
     );
@@ -87,39 +86,42 @@ async fn partial_messages_arrive_as_stream_events() {
 #[tokio::test]
 #[ignore = "runs the real CLI; run with `cargo xtask e2e`"]
 async fn thinking_is_streamed_through_deltas() {
+    let thinking_config = ThinkingConfig::adaptive().display(ThinkingDisplay::Summarized);
     let options = suite::options()
         .include_partial_messages(true)
         .model(THINKING_MODEL)
         .max_turns(2)
-        .thinking(ThinkingConfig::enabled(8000).display(ThinkingDisplay::Summarized))
+        .thinking(thinking_config.clone())
         .build()
         .unwrap();
 
     let client = suite::connect(options).await;
-    let messages = suite::turn(&client, "Think step by step about what 2 + 2 equals").await;
+    let messages = suite::turn(&client, THINKING_PROMPT).await;
     client.disconnect().await.unwrap();
 
-    let thinking: String = stream_events(&messages)
-        .iter()
+    let deltas: Vec<&Value> = stream_events(&messages)
+        .into_iter()
         .filter(|event| event["type"] == "content_block_delta")
         .filter(|event| event["delta"]["type"] == "thinking_delta")
+        .collect();
+    assert!(
+        !deltas.is_empty(),
+        "no thinking delta from {THINKING_MODEL} with {thinking_config:?}"
+    );
+    let thinking: String = deltas
+        .iter()
         .filter_map(|event| event["delta"]["thinking"].as_str())
         .collect();
     assert!(
         thinking.len() > 10,
-        "thinking content too short: {thinking:?}"
+        "thinking content too short from {THINKING_MODEL} with {thinking_config:?}: {thinking:?}"
     );
-    assert!(thinking.contains('2'), "{thinking:?}");
 }
 
 #[tokio::test]
 #[ignore = "runs the real CLI; run with `cargo xtask e2e`"]
 async fn partial_messages_are_off_by_default() {
-    let options = suite::options()
-        .model(THINKING_MODEL)
-        .max_turns(2)
-        .build()
-        .unwrap();
+    let options = suite::options().max_turns(2).build().unwrap();
 
     let client = suite::connect(options).await;
     let messages = suite::turn(&client, "Say hello").await;
