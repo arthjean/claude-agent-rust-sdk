@@ -883,6 +883,354 @@ fn sandbox_with_unloadable_settings_is_an_error_that_hides_inline_content() {
     }
 }
 
+/// The `sandbox` block of the `--settings` value built from inline
+/// `settings` and a `sandbox` option.
+fn merged_sandbox(settings: &Value, sandbox: SandboxSettings) -> Value {
+    let command = build(options().settings(settings.to_string()).sandbox(sandbox));
+    settings_value(&command)["sandbox"].clone()
+}
+
+fn settings_flags(command: &[String]) -> usize {
+    command
+        .iter()
+        .filter(|argument| *argument == "--settings")
+        .count()
+}
+
+#[test]
+fn sandbox_option_keeps_the_settings_keys_it_leaves_out_and_wins_on_shared_scalars() {
+    let merged = merged_sandbox(
+        &json!({"sandbox": {"enabled": false, "allowUnsandboxedCommands": false}}),
+        SandboxSettings::new().enabled(true),
+    );
+    assert_eq!(
+        merged,
+        json!({"enabled": true, "allowUnsandboxedCommands": false})
+    );
+}
+
+#[test]
+fn sandbox_option_merges_nested_objects_key_by_key_except_ripgrep_and_tls_terminate() {
+    let settings = json!({"sandbox": {
+        "network": {
+            "allowLocalBinding": true,
+            "tlsTerminate": {"cert": "settings.crt", "key": "settings.key"},
+        },
+        "ripgrep": {"command": "rg", "args": ["--settings"]},
+        "filesystem": {"allowWrite": ["/tmp"]},
+    }});
+    let sandbox = SandboxSettings::new()
+        .network(
+            SandboxNetworkConfig::new()
+                .allow_all_unix_sockets(true)
+                .extra_field("tlsTerminate", json!({"cert": "option.crt"})),
+        )
+        .extra_field("ripgrep", json!({"command": "/opt/rg"}))
+        .extra_field("filesystem", json!({"allowRead": ["/src"]}));
+    assert_eq!(
+        merged_sandbox(&settings, sandbox),
+        json!({
+            "network": {
+                "allowLocalBinding": true,
+                "tlsTerminate": {"cert": "option.crt"},
+                "allowAllUnixSockets": true,
+            },
+            "ripgrep": {"command": "/opt/rg"},
+            "filesystem": {"allowWrite": ["/tmp"], "allowRead": ["/src"]},
+        })
+    );
+}
+
+#[test]
+fn sandbox_option_adds_to_deny_lists_and_replaces_every_other_list() {
+    let settings = json!({"sandbox": {
+        "filesystem": {"denyRead": ["/a", "/b"], "denyWrite": ["/w"], "allowWrite": ["/s"]},
+        "network": {"deniedDomains": ["x.com"], "allowedDomains": ["settings.com"]},
+        "credentials": {
+            "files": [{"path": "~/.aws", "mode": "deny"}, "~/.npmrc"],
+            "envVars": ["TOKEN"],
+        },
+        "excludedCommands": ["git"],
+    }});
+    let sandbox = SandboxSettings::new()
+        .excluded_commands(["docker"])
+        .network(
+            SandboxNetworkConfig::new()
+                .denied_domains(["x.com", "y.com"])
+                .allowed_domains(["option.com"]),
+        )
+        .extra_field(
+            "filesystem",
+            json!({"denyRead": ["/b", "/c", 7], "denyWrite": ["/w"], "allowWrite": ["/o"]}),
+        )
+        .extra_field(
+            "credentials",
+            json!({
+                "files": [{"path": "~/.aws", "mode": "deny"}, "~/.npmrc", "~/.netrc"],
+                "envVars": ["TOKEN", "SECRET"],
+            }),
+        );
+    assert_eq!(
+        merged_sandbox(&settings, sandbox),
+        json!({
+            "filesystem": {
+                "denyRead": ["/a", "/b", "/c", 7],
+                "denyWrite": ["/w"],
+                "allowWrite": ["/o"],
+            },
+            "network": {"deniedDomains": ["x.com", "y.com"], "allowedDomains": ["option.com"]},
+            "credentials": {
+                "files": [
+                    {"path": "~/.aws", "mode": "deny"},
+                    "~/.npmrc",
+                    {"path": "~/.aws", "mode": "deny"},
+                    "~/.netrc",
+                ],
+                "envVars": ["TOKEN", "SECRET"],
+            },
+            "excludedCommands": ["docker"],
+        })
+    );
+}
+
+#[test]
+fn sandbox_option_nulls_leave_the_settings_value_and_null_list_items_are_dropped() {
+    let settings = json!({"sandbox": {
+        "filesystem": {"allowWrite": ["/tmp"], "denyRead": ["/a"]},
+        "ripgrep": {"command": "rg"},
+    }});
+    let sandbox = SandboxSettings::new()
+        .extra_field("ripgrep", Value::Null)
+        .extra_field(
+            "filesystem",
+            json!({"allowWrite": null, "denyRead": [null, "/b", null]}),
+        );
+    assert_eq!(
+        merged_sandbox(&settings, sandbox),
+        json!({
+            "filesystem": {"allowWrite": ["/tmp"], "denyRead": ["/a", "/b"]},
+            "ripgrep": {"command": "rg"},
+        })
+    );
+}
+
+#[test]
+fn sandbox_option_that_configures_the_filesystem_drops_a_disabled_filesystem() {
+    let settings = json!({"sandbox": {"filesystem": {"disabled": true, "denyRead": ["/a"]}}});
+
+    let by_filesystem =
+        SandboxSettings::new().extra_field("filesystem", json!({"denyRead": ["/b"]}));
+    assert_eq!(
+        merged_sandbox(&settings, by_filesystem)["filesystem"],
+        json!({"denyRead": ["/a", "/b"]})
+    );
+
+    let by_credentials = SandboxSettings::new().extra_field(
+        "credentials",
+        json!({"files": [{"path": "~/.ssh", "mode": "deny"}]}),
+    );
+    assert_eq!(
+        merged_sandbox(&settings, by_credentials)["filesystem"],
+        json!({"denyRead": ["/a"]})
+    );
+
+    let unrelated = SandboxSettings::new().enabled(true);
+    assert_eq!(
+        merged_sandbox(&settings, unrelated)["filesystem"],
+        json!({"disabled": true, "denyRead": ["/a"]})
+    );
+
+    let sets_it = SandboxSettings::new().extra_field("filesystem", json!({"disabled": true}));
+    assert_eq!(
+        merged_sandbox(&settings, sets_it)["filesystem"],
+        json!({"disabled": true, "denyRead": ["/a"]})
+    );
+}
+
+#[test]
+fn sandbox_option_that_restricts_domains_drops_the_settings_proxy_ports() {
+    let settings = json!({"sandbox": {"network": {"httpProxyPort": 8080, "socksProxyPort": 1080}}});
+    let restricting = [
+        SandboxNetworkConfig::new().allowed_domains(Vec::<String>::new()),
+        SandboxNetworkConfig::new().denied_domains(["x.com"]),
+        SandboxNetworkConfig::new().extra_field("strictAllowlist", true),
+    ];
+    for network in restricting {
+        let merged = merged_sandbox(&settings, SandboxSettings::new().network(network.clone()));
+        assert_eq!(merged["network"].get("httpProxyPort"), None, "{network:?}");
+        assert_eq!(merged["network"].get("socksProxyPort"), None, "{network:?}");
+    }
+
+    let keeps_one = SandboxNetworkConfig::new()
+        .allowed_domains(["a.com"])
+        .socks_proxy_port(9050);
+    assert_eq!(
+        merged_sandbox(&settings, SandboxSettings::new().network(keeps_one))["network"],
+        json!({"socksProxyPort": 9050, "allowedDomains": ["a.com"]})
+    );
+
+    let not_restricting = [
+        SandboxNetworkConfig::new().denied_domains(Vec::<String>::new()),
+        SandboxNetworkConfig::new().extra_field("strictAllowlist", false),
+    ];
+    for network in not_restricting {
+        let merged = merged_sandbox(&settings, SandboxSettings::new().network(network));
+        assert_eq!(merged["network"]["httpProxyPort"], json!(8080));
+        assert_eq!(merged["network"]["socksProxyPort"], json!(1080));
+    }
+}
+
+#[test]
+fn sandbox_merge_adds_no_key_and_keeps_the_settings_key_order() {
+    let settings = r#"{"model":"m","sandbox":{"network":{"allowLocalBinding":true},"enabled":false},"verbose":true}"#;
+    let command = build(
+        options()
+            .settings(settings)
+            .sandbox(SandboxSettings::new().enabled(true)),
+    );
+    assert_eq!(
+        settings_value(&command),
+        json!({"model": "m", "sandbox": {"network": {"allowLocalBinding": true}, "enabled": true}, "verbose": true})
+    );
+    // Without `preserve-order`, serde_json sorts the keys whatever the merge
+    // does, so only the content is checked there.
+    if cfg!(feature = "preserve-order") {
+        assert_eq!(
+            value_of(&command, "--settings"),
+            r#"{"model":"m","sandbox":{"network":{"allowLocalBinding":true},"enabled":true},"verbose":true}"#
+        );
+    }
+}
+
+#[test]
+fn sandbox_merge_treats_a_settings_sandbox_that_is_not_an_object_as_empty() {
+    for sandbox in [json!(true), json!(["enabled"]), json!("on"), Value::Null] {
+        assert_eq!(
+            merged_sandbox(
+                &json!({"sandbox": sandbox}),
+                SandboxSettings::new().enabled(true)
+            ),
+            json!({"enabled": true}),
+            "{sandbox}"
+        );
+    }
+}
+
+#[test]
+fn settings_without_a_sandbox_option_reach_the_cli_unchanged() {
+    let text = "{\"sandbox\": {\"enabled\": true, \"allowUnsandboxedCommands\": false}}";
+    let command = build(options().settings(text));
+    assert_eq!(value_of(&command, "--settings"), text);
+}
+
+#[test]
+fn sandbox_merges_into_extra_args_settings_and_sends_one_settings_flag() {
+    let command = build(
+        options()
+            .extra_args([(
+                "settings",
+                Some("{\"sandbox\": {\"allowUnsandboxedCommands\": false}}".to_owned()),
+            )])
+            .sandbox(SandboxSettings::new().enabled(true)),
+    );
+    assert_eq!(settings_flags(&command), 1);
+    assert_eq!(
+        settings_value(&command),
+        json!({"sandbox": {"allowUnsandboxedCommands": false, "enabled": true}})
+    );
+}
+
+#[test]
+fn sandbox_reads_an_extra_args_settings_file_with_a_byte_order_mark() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("extra.json"),
+        "\u{feff}{\"model\": \"m\", \"sandbox\": {\"excludedCommands\": [\"git\"]}}",
+    )
+    .unwrap();
+    let command = build(
+        options()
+            .extra_args([("settings", Some("extra.json".to_owned()))])
+            .sandbox(SandboxSettings::new().enabled(true))
+            .cwd(directory.path()),
+    );
+    assert_eq!(settings_flags(&command), 1);
+    assert_eq!(
+        settings_value(&command),
+        json!({"model": "m", "sandbox": {"excludedCommands": ["git"], "enabled": true}})
+    );
+}
+
+#[test]
+fn sandbox_uses_the_settings_option_over_extra_args_settings_and_drops_the_extra_flag() {
+    let command = build(
+        options()
+            .settings("{\"model\": \"option\"}")
+            .extra_args([("settings", Some("{\"model\": \"extra\"}".to_owned()))])
+            .sandbox(SandboxSettings::new().enabled(true)),
+    );
+    assert_eq!(settings_flags(&command), 1);
+    assert_eq!(
+        settings_value(&command),
+        json!({"model": "option", "sandbox": {"enabled": true}})
+    );
+}
+
+#[test]
+fn extra_args_settings_pass_through_without_a_sandbox_option() {
+    let command = build(
+        options()
+            .settings("{\"model\": \"option\"}")
+            .extra_args([("settings", Some("{\"model\": \"extra\"}".to_owned()))]),
+    );
+    assert_eq!(settings_flags(&command), 2);
+    let last = command
+        .iter()
+        .rposition(|argument| argument == "--settings")
+        .unwrap();
+    assert_eq!(command[last + 1], "{\"model\": \"extra\"}");
+}
+
+#[test]
+fn sandbox_with_valueless_extra_args_settings_sends_only_the_sandbox() {
+    let command = build(
+        options()
+            .extra_args([("settings", None)])
+            .sandbox(SandboxSettings::new().enabled(true)),
+    );
+    assert_eq!(settings_flags(&command), 1);
+    assert_eq!(
+        settings_value(&command),
+        json!({"sandbox": {"enabled": true}})
+    );
+}
+
+#[test]
+fn sandbox_with_unloadable_extra_args_settings_fails_before_spawning() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("list.json"), "[1, 2]").unwrap();
+    let with = |settings: &str| {
+        try_command(
+            options()
+                .extra_args([("settings", Some(settings.to_owned()))])
+                .sandbox(SandboxSettings::new().enabled(true))
+                .cwd(directory.path()),
+        )
+        .unwrap_err()
+    };
+
+    let missing = with("missing.json");
+    assert_eq!(missing.kind(), ErrorKind::Spawn);
+    assert!(missing.to_string().contains("missing.json"), "{missing}");
+
+    let list = with("list.json");
+    assert_eq!(list.kind(), ErrorKind::Spawn);
+    assert!(
+        list.to_string().contains("settings must be a JSON object"),
+        "{list}"
+    );
+}
+
 #[test]
 fn tools_forms() {
     let list = build(options().tools(["Read", "Edit", "Bash"]));

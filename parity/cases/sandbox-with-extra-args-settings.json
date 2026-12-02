@@ -1,0 +1,14 @@
+{
+  "name": "sandbox-with-extra-args-settings",
+  "description": "Settings passed through extra_args with a sandbox option: one merged --settings.",
+  "scenario": "one-shot",
+  "options": {
+    "extra_args": {
+      "settings": "{\"model\": \"m\", \"sandbox\": {\"allowUnsandboxedCommands\": false}}"
+    },
+    "sandbox": {
+      "enabled": true
+    }
+  },
+  "prompt": "Say hello"
+}

@@ -76,6 +76,12 @@ pub struct ClaudeAgentOptions {
     pub env: IndexMap<String, String>,
     /// Additional CLI arguments, keyed by flag name without `--`. A `None`
     /// value emits a bare flag.
+    ///
+    /// With a `sandbox` set, a `settings` entry is not sent as a flag of its
+    /// own, because the CLI reads only the last `--settings` and would drop
+    /// the merged value. When the `settings` option is unset, the entry's
+    /// value (inline JSON, or a file path relative to `cwd`) is the base the
+    /// sandbox is merged into; when it is set, the entry is ignored.
     pub extra_args: IndexMap<String, Option<String>>,
     /// Maximum number of bytes buffered for one message of CLI output.
     pub max_buffer_size: Option<usize>,
@@ -125,6 +131,13 @@ pub struct ClaudeAgentOptions {
     /// the CLI untouched.
     pub skills: Option<Skills>,
     /// Sandbox settings for command execution.
+    ///
+    /// Merged into the `sandbox` block of the settings and sent as one
+    /// `--settings`: keys the option leaves unset (or sets to JSON `null`)
+    /// keep the settings' value, nested objects merge key by key, and the
+    /// deny lists (`filesystem.denyRead`, `filesystem.denyWrite`,
+    /// `network.deniedDomains`, `credentials.files`, `credentials.envVars`)
+    /// gain the option's items. See `extra_args` for a `settings` entry.
     pub sandbox: Option<SandboxSettings>,
     /// Plugins to load.
     pub plugins: Vec<SdkPluginConfig>,

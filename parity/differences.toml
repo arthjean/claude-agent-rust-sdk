@@ -93,6 +93,50 @@ rust = '"Permission to use Bash has been denied."'
 category = "deliberate"
 reason = "Ported from the upstream branch origin/fix/empty-deny-message@5446296, not yet on an upstream tag: a deny whose message is empty or blank (str.isspace, so U+001C to U+001F count) is sent as the sentence the CLI writes for its own denials. Python main sends the message as given (query.py:686-689), and the CLI then puts it in an error tool result with empty content, which the API refuses. Remove this entry when upstream-sync brings the same rule."
 
+[wire.sandbox-merge-keeps-settings-keys]
+case = "sandbox-merges-settings-block"
+location = "arg --settings /sandbox/allowUnsandboxedCommands"
+rust = 'false'
+category = "deliberate"
+reason = "Rust merges the sandbox option into the settings' sandbox block key by key, so a key the option leaves unset keeps the settings' value; Python main replaces the whole block with the option (subprocess_cli.py:473), dropping restrictions such as allowUnsandboxedCommands: false. Ported from the upstream branch origin/fix/merge-sandbox-settings@2d18c32, not yet on an upstream tag; remove this entry when upstream-sync brings the same rule."
+
+[wire.sandbox-merge-combines-deny-lists]
+case = "sandbox-merges-settings-block"
+location = "arg --settings /sandbox/filesystem/denyRead"
+python = '["/private"]'
+rust = '["/secret","/private"]'
+category = "deliberate"
+reason = "The deny lists (filesystem.denyRead and denyWrite, network.deniedDomains, credentials.files and envVars) gain the option's items after the settings' items, with repeated strings dropped, so the option cannot lift a denial the settings wrote; Python main keeps only the option's list. Ported from the upstream branch origin/fix/merge-sandbox-settings@2d18c32, not yet on an upstream tag; remove this entry when upstream-sync brings the same rule."
+
+[wire.sandbox-merge-key-order]
+case = "sandbox-merges-settings-block"
+location = "arg --settings /sandbox/network (key order)"
+python = '["allowedDomains","deniedDomains"]'
+rust = '["deniedDomains","allowedDomains"]'
+category = "deliberate"
+reason = "A merged object keeps the settings' keys in place and appends the keys only the option sets, as the branch's dict update does; Python main writes the option's object alone, in the option's order. The CLI reads the object by key. Ported from the upstream branch origin/fix/merge-sandbox-settings@2d18c32, not yet on an upstream tag; remove this entry when upstream-sync brings the same rule."
+
+[wire.sandbox-extra-args-settings-merged]
+case = "sandbox-with-extra-args-settings"
+location = "arg --settings /model"
+rust = '"m"'
+category = "deliberate"
+reason = "With a sandbox option and no settings option, Rust merges into the settings entry of extra_args and sends one --settings holding both; Python main builds --settings from the sandbox alone, so the first flag lacks the extra_args keys. Ported from the upstream branch origin/fix/merge-sandbox-settings@2d18c32, not yet on an upstream tag; remove this entry when upstream-sync brings the same rule."
+
+[wire.sandbox-extra-args-settings-block-merged]
+case = "sandbox-with-extra-args-settings"
+location = "arg --settings /sandbox/allowUnsandboxedCommands"
+rust = 'false'
+category = "deliberate"
+reason = "Same cause as sandbox-extra-args-settings-merged: the sandbox block of the extra_args settings is the base of the merge. Ported from the upstream branch origin/fix/merge-sandbox-settings@2d18c32, not yet on an upstream tag; remove this entry when upstream-sync brings the same rule."
+
+[wire.sandbox-extra-args-settings-not-repeated]
+case = "sandbox-with-extra-args-settings"
+location = "arg --settings[1]"
+python = '{"model":"m","sandbox":{"allowUnsandboxedCommands":false}}'
+category = "deliberate"
+reason = "Python main also sends the extra_args settings as a second --settings (subprocess_cli.py:690-704), and the CLI keeps only the last one, which discards the sandbox option. Rust sends the merged value once. Ported from the upstream branch origin/fix/merge-sandbox-settings@2d18c32, not yet on an upstream tag; remove this entry when upstream-sync brings the same rule."
+
 [observed.unknown-message-kept]
 case = "message-stream"
 location = "journal message Unknown"

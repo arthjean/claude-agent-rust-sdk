@@ -1,0 +1,29 @@
+{
+  "name": "sandbox-merges-settings-block",
+  "description": "A sandbox option merged key by key into the sandbox block of inline settings: kept keys, combined deny lists, and a dropped proxy port.",
+  "scenario": "one-shot",
+  "options": {
+    "settings": "{\"permissions\": {\"allow\": [\"Read\"]}, \"sandbox\": {\"enabled\": false, \"allowUnsandboxedCommands\": false, \"excludedCommands\": [\"git\"], \"network\": {\"httpProxyPort\": 8080, \"deniedDomains\": [\"a.example\"]}, \"filesystem\": {\"denyRead\": [\"/secret\"]}}}",
+    "sandbox": {
+      "enabled": true,
+      "excludedCommands": [
+        "docker"
+      ],
+      "network": {
+        "allowedDomains": [
+          "example.com"
+        ],
+        "deniedDomains": [
+          "a.example",
+          "b.example"
+        ]
+      },
+      "filesystem": {
+        "denyRead": [
+          "/private"
+        ]
+      }
+    }
+  },
+  "prompt": "Say hello"
+}

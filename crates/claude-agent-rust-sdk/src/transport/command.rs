@@ -1,4 +1,21 @@
 //! Construction of the CLI argument vector from the session options.
+//!
+//! The arguments differ from the upstream Python SDK in deliberate ways,
+//! each recorded in `parity/differences.toml`:
+//!
+//! - the `sandbox` option is merged into the `sandbox` block of the
+//!   settings, key by key, where upstream replaces the whole block, so a
+//!   restriction written in the settings still applies; and with no
+//!   `settings` option, a `settings` entry of `extra_args` is the base of
+//!   that merge and is not sent again, where upstream sends a second
+//!   `--settings` that replaces the first. Both are ported from the
+//!   upstream branch `fix/merge-sandbox-settings` (`2d18c32`), not yet on an
+//!   upstream tag (the `[wire.sandbox-merge-*]` and
+//!   `[wire.sandbox-extra-args-*]` entries);
+//! - a stdio MCP server is written without its `type` key, which the CLI
+//!   reads as stdio when missing (`[wire.stdio-server-type-key]`);
+//! - the budget is written in the shortest round-trip form of `f64`
+//!   (`[wire.budget-exponent-spelling]`, `[wire.budget-integer-spelling]`).
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -7,6 +24,7 @@ use serde_json::{Map, Value};
 
 use crate::cli::Platform;
 use crate::error::{Error, Result};
+use crate::json_map::RemoveKey;
 use crate::types::{
     ClaudeAgentOptions, McpServers, SdkPluginType, Skills, SystemPrompt, ThinkingConfig, Tools,
 };
@@ -163,6 +181,9 @@ pub(crate) fn build_arguments(
     }
 
     for (flag, value) in &options.extra_args {
+        if flag == "settings" && options.sandbox.is_some() {
+            continue;
+        }
         match value {
             None => arguments.flag(format!("--{flag}")),
             Some(value) if value.starts_with('-') => arguments.flag(format!("--{flag}={value}")),
@@ -347,11 +368,24 @@ pub(crate) fn reject_cmd_metacharacters(
     )))
 }
 
+/// Builds the `--settings` value, merging the `sandbox` option into the
+/// `sandbox` block of the settings when the option is set.
+///
+/// With a `sandbox` option and no `settings` option, the `settings` entry of
+/// `extra_args` is the base, and [`build_arguments`] does not send it as a
+/// flag of its own: the CLI reads only the last `--settings`, so a second
+/// one would replace the merged value.
 fn build_settings_value(options: &ClaudeAgentOptions) -> Result<Option<String>> {
     let Some(sandbox) = &options.sandbox else {
         return Ok(options.settings.clone());
     };
-    let mut settings = match options.settings.as_deref().map(str::trim) {
+    let base = options.settings.as_deref().or_else(|| {
+        options
+            .extra_args
+            .get("settings")
+            .and_then(Option::as_deref)
+    });
+    let mut settings = match base.map(str::trim) {
         None => Map::new(),
         Some(inline) if inline.starts_with('{') && inline.ends_with('}') => {
             parse_settings_object(inline).map_err(settings_error)?
@@ -370,8 +404,156 @@ fn build_settings_value(options: &ClaudeAgentOptions) -> Result<Option<String>> 
     };
     let sandbox =
         serde_json::to_value(sandbox).map_err(|error| settings_error(error.to_string()))?;
-    settings.insert("sandbox".to_owned(), sandbox);
+    let Value::Object(sandbox) = without_null(sandbox) else {
+        return Err(settings_error("sandbox must be a JSON object".to_owned()));
+    };
+    let slot = settings.entry("sandbox").or_insert(Value::Null);
+    let base = std::mem::take(slot);
+    *slot = Value::Object(merge_sandbox_settings(base, sandbox));
     Ok(Some(Value::Object(settings).to_string()))
+}
+
+/// Lists of a sandbox block, by dotted path, that the `sandbox` option adds
+/// to instead of replacing: the settings' items first, then the option's,
+/// with repeated strings dropped. The option's list replaces every other
+/// list, since combining an allow-list, `excludedCommands` or an
+/// `ignoreViolations` list would allow, exempt or hide more than the option
+/// chose. Copied from the upstream branch `fix/merge-sandbox-settings`
+/// (`2d18c32`).
+const SANDBOX_COMBINED_LISTS: [&str; 5] = [
+    "filesystem.denyRead",
+    "filesystem.denyWrite",
+    "network.deniedDomains",
+    "credentials.files",
+    "credentials.envVars",
+];
+
+/// Objects of a sandbox block that the `sandbox` option replaces whole
+/// instead of merging key by key: each describes one ripgrep command or one
+/// certificate and key pair, which must not mix halves from two places.
+const SANDBOX_REPLACED_WHOLE: [&str; 2] = ["ripgrep", "network.tlsTerminate"];
+
+/// Copies a value of the `sandbox` option without its `null`s: a `null` key
+/// is unset at any depth, and a `null` list item is dropped.
+fn without_null(value: Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .filter(|(_, value)| !value.is_null())
+                .map(|(key, value)| (key, without_null(value)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .filter(|item| !item.is_null())
+                .map(without_null)
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+/// Returns `base` followed by `option`, dropping repeated strings and
+/// keeping every other item, such as credential objects.
+fn combine_sandbox_lists(base: Vec<Value>, option: Vec<Value>) -> Vec<Value> {
+    let mut seen = std::collections::HashSet::new();
+    base.into_iter()
+        .chain(option)
+        .filter(|item| match item {
+            Value::String(text) => seen.insert(text.clone()),
+            _ => true,
+        })
+        .collect()
+}
+
+/// Merges the `sandbox` option over a block of the settings: objects merge
+/// key by key (except those of [`SANDBOX_REPLACED_WHOLE`]), the lists of
+/// [`SANDBOX_COMBINED_LISTS`] are combined, and any other key the option
+/// sets replaces the settings' value. A `base` that is not an object counts
+/// as empty.
+fn merge_sandbox_block(base: Value, option: Map<String, Value>, path: &str) -> Map<String, Value> {
+    let mut merged = match base {
+        Value::Object(base) => base,
+        _ => Map::new(),
+    };
+    for (key, value) in option {
+        let key_path = if path.is_empty() {
+            key.clone()
+        } else {
+            format!("{path}.{key}")
+        };
+        let Some(slot) = merged.get_mut(&key) else {
+            merged.insert(key, value);
+            continue;
+        };
+        let existing = std::mem::take(slot);
+        *slot = match (existing, value) {
+            (Value::Array(existing), Value::Array(value))
+                if SANDBOX_COMBINED_LISTS.contains(&key_path.as_str()) =>
+            {
+                Value::Array(combine_sandbox_lists(existing, value))
+            }
+            (existing @ Value::Object(_), Value::Object(value))
+                if !SANDBOX_REPLACED_WHOLE.contains(&key_path.as_str()) =>
+            {
+                Value::Object(merge_sandbox_block(existing, value, &key_path))
+            }
+            (_, value) => value,
+        };
+    }
+    merged
+}
+
+/// Combines the settings' `sandbox` block with the `sandbox` option, then
+/// removes two settings keys that would undo what the option asks for: a
+/// `filesystem.disabled: true` when the option configures the filesystem,
+/// and the settings' own proxy ports when the option restricts domains.
+fn merge_sandbox_settings(base: Value, option: Map<String, Value>) -> Map<String, Value> {
+    let configures_filesystem = option.contains_key("filesystem")
+        || option
+            .get("credentials")
+            .and_then(|credentials| credentials.get("files"))
+            .and_then(Value::as_array)
+            .is_some_and(|files| {
+                files
+                    .iter()
+                    .any(|file| file.get("mode").and_then(Value::as_str) == Some("deny"))
+            });
+    let sets_disabled = option
+        .get("filesystem")
+        .and_then(Value::as_object)
+        .is_some_and(|filesystem| filesystem.contains_key("disabled"));
+    let option_network = option.get("network").and_then(Value::as_object).cloned();
+
+    let mut merged = merge_sandbox_block(base, option, "");
+
+    if configures_filesystem
+        && !sets_disabled
+        && let Some(Value::Object(filesystem)) = merged.get_mut("filesystem")
+        && filesystem.get("disabled") == Some(&Value::Bool(true))
+    {
+        filesystem.remove_key("disabled");
+    }
+
+    if let Some(option_network) = option_network
+        && let Some(Value::Object(network)) = merged.get_mut("network")
+    {
+        let restricts = option_network.contains_key("allowedDomains")
+            || option_network
+                .get("deniedDomains")
+                .and_then(Value::as_array)
+                .is_some_and(|denied| !denied.is_empty())
+            || option_network.get("strictAllowlist") == Some(&Value::Bool(true));
+        if restricts {
+            for port in ["httpProxyPort", "socksProxyPort"] {
+                if !option_network.contains_key(port) {
+                    network.remove_key(port);
+                }
+            }
+        }
+    }
+    merged
 }
 
 fn parse_settings_object(text: &str) -> std::result::Result<Map<String, Value>, String> {
