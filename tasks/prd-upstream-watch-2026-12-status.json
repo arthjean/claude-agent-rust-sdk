@@ -1,0 +1,258 @@
+{
+  "prd": {
+    "file": "tasks/prd-upstream-watch-2026-12.md",
+    "title": "Port the upstream evolutions of the 2026-12-02 watch (claude-agent-rust-sdk)",
+    "created_at": "2026-12-02",
+    "status": "READY"
+  },
+  "epics": [
+    {
+      "id": "EP-016",
+      "title": "Pin, live suite and entrypoint record",
+      "status": "DONE",
+      "priority": "P0",
+      "stories_total": 3,
+      "stories_done": 3
+    },
+    {
+      "id": "EP-017",
+      "title": "Session reads that agree with the CLI",
+      "status": "TODO",
+      "priority": "P0",
+      "stories_total": 3,
+      "stories_done": 0
+    },
+    {
+      "id": "EP-018",
+      "title": "Settings and permission answers the CLI can use",
+      "status": "TODO",
+      "priority": "P0",
+      "stories_total": 3,
+      "stories_done": 0
+    },
+    {
+      "id": "EP-019",
+      "title": "Keep what the new CLI sends",
+      "status": "TODO",
+      "priority": "P1",
+      "stories_total": 3,
+      "stories_done": 0
+    },
+    {
+      "id": "EP-020",
+      "title": "MCP server secrets off the command line",
+      "status": "TODO",
+      "priority": "P1",
+      "stories_total": 4,
+      "stories_done": 0
+    }
+  ],
+  "stories": [
+    {
+      "id": "US-076",
+      "title": "Move the end-to-end thinking tests off the retired model",
+      "epic": "EP-016",
+      "status": "DONE",
+      "priority": "P0",
+      "size": "S",
+      "blocked_by": [],
+      "started_at": "2026-12-02",
+      "completed_at": "2026-12-02",
+      "reviewed_at": "2026-12-02"
+    },
+    {
+      "id": "US-077",
+      "title": "Move the upstream pin to v0.2.189",
+      "epic": "EP-016",
+      "status": "DONE",
+      "priority": "P0",
+      "size": "S",
+      "blocked_by": [],
+      "started_at": "2026-12-02",
+      "completed_at": "2026-12-02",
+      "reviewed_at": "2026-12-02"
+    },
+    {
+      "id": "US-078",
+      "title": "Record the CLI switches that leave out the `sdk-rs` entrypoint",
+      "epic": "EP-016",
+      "status": "DONE",
+      "priority": "P1",
+      "size": "S",
+      "blocked_by": [],
+      "started_at": "2026-12-02",
+      "completed_at": "2026-12-02",
+      "reviewed_at": "2026-12-02"
+    },
+    {
+      "id": "US-079",
+      "title": "Verify prefix-matched project directories against their transcripts",
+      "epic": "EP-017",
+      "status": "TODO",
+      "priority": "P0",
+      "size": "L",
+      "blocked_by": [],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-080",
+      "title": "Route every session operation through the verified lookup",
+      "epic": "EP-017",
+      "status": "TODO",
+      "priority": "P0",
+      "size": "M",
+      "blocked_by": [
+        "US-079"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-081",
+      "title": "Keep every parallel tool call of a subagent transcript",
+      "epic": "EP-017",
+      "status": "TODO",
+      "priority": "P0",
+      "size": "S",
+      "blocked_by": [],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-082",
+      "title": "Merge the sandbox option into the settings' sandbox block",
+      "epic": "EP-018",
+      "status": "TODO",
+      "priority": "P0",
+      "size": "M",
+      "blocked_by": [],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-083",
+      "title": "Send one `--settings` when `extra_args` carries settings, and prove the merge",
+      "epic": "EP-018",
+      "status": "TODO",
+      "priority": "P0",
+      "size": "M",
+      "blocked_by": [
+        "US-082"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-084",
+      "title": "Send the CLI's sentence for a blank deny message",
+      "epic": "EP-018",
+      "status": "TODO",
+      "priority": "P0",
+      "size": "S",
+      "blocked_by": [],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-085",
+      "title": "Drop `keep_alive` lines without touching the error-result bookkeeping",
+      "epic": "EP-019",
+      "status": "TODO",
+      "priority": "P1",
+      "size": "S",
+      "blocked_by": [],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-086",
+      "title": "Keep every field of a permission request",
+      "epic": "EP-019",
+      "status": "TODO",
+      "priority": "P1",
+      "size": "M",
+      "blocked_by": [],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-087",
+      "title": "Type the `PreSkillShellCommand` hook",
+      "epic": "EP-019",
+      "status": "TODO",
+      "priority": "P1",
+      "size": "M",
+      "blocked_by": [
+        "US-077"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-088",
+      "title": "Validate assumption: the pinned CLI reads MCP servers from the initialize request",
+      "epic": "EP-020",
+      "status": "TODO",
+      "priority": "P1",
+      "size": "M",
+      "blocked_by": [
+        "US-077"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-089",
+      "title": "Deliver MCP servers in the initialize request by default",
+      "epic": "EP-020",
+      "status": "TODO",
+      "priority": "P1",
+      "size": "L",
+      "blocked_by": [
+        "US-088"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-090",
+      "title": "Refuse a CLI too old for initialize delivery",
+      "epic": "EP-020",
+      "status": "TODO",
+      "priority": "P1",
+      "size": "M",
+      "blocked_by": [
+        "US-089"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-091",
+      "title": "Prove the delivery against the real CLI and record the difference",
+      "epic": "EP-020",
+      "status": "TODO",
+      "priority": "P1",
+      "size": "M",
+      "blocked_by": [
+        "US-089"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    }
+  ]
+}
