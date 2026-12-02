@@ -41,18 +41,19 @@ Every name of the upstream `__all__` is listed in `parity/surface.toml`, and eve
 
 ### The differential harness
 
-`cargo xtask parity-diff` plays 46 cases through both SDKs against `fake-claude` and compares what each sent the CLI (the command line, the environment, and every frame) and what each handed the application (every message, the outcome of every call, and the arguments of every callback, as each driver maps them to JSON, with keys whose value is null left out). The cases set 47 of the 50 fields of `ClaudeAgentOptions`; 3 are excluded with a reason in `parity/cases/coverage.toml`, and 0 are neither. Of the fields set, 1 has an effect no case can observe, listed with the reason in the same file; `cargo xtask parity-diff --coverage` checks that each of the others changes the recording or the journal of a case when it is removed.
+`cargo xtask parity-diff` plays 47 cases through both SDKs against `fake-claude` and compares what each sent the CLI (the command line, the environment, and every frame) and what each handed the application (every message, the outcome of every call, and the arguments of every callback, as each driver maps them to JSON, with keys whose value is null left out). The cases set 47 of the 50 fields of `ClaudeAgentOptions`; 3 are excluded with a reason in `parity/cases/coverage.toml`, and 0 are neither. Of the fields set, 1 has an effect no case can observe, listed with the reason in the same file; `cargo xtask parity-diff --coverage` checks that each of the others changes the recording or the journal of a case when it is removed.
 
 ## Deliberately different
 
-85 differences are reviewed and accepted: 8 on the wire and 2 in what the application observes, found by `cargo xtask parity-diff`, and 75 in behavior, each shown by a Rust test. They are listed in `parity/differences.toml`.
+86 differences are reviewed and accepted: 9 on the wire and 2 in what the application observes, found by `cargo xtask parity-diff`, and 75 in behavior, each shown by a Rust test. They are listed in `parity/differences.toml`.
 
-### Deliberate choices (44)
+### Deliberate choices (45)
 
 Rust chose another form on purpose; the CLI accepts both.
 
 | Difference | Python | Rust | Reason | Shown by |
 |---|---|---|---|---|
+| `frame control_response:perm-1 /response/response/message` on the wire | `""` | `"Permission to use Bash has been denied."` | Ported from the upstream branch origin/fix/empty-deny-message@5446296, not yet on an upstream tag: a deny whose message is empty or blank (str.isspace, so U+001C to U+001F count) is sent as the sentence the CLI writes for its own denials. Python main sends the message as given (query.py:686-689), and the CLI then puts it in an error tool result with empty content, which the API refuses. Remove this entry when upstream-sync brings the same rule. | differential case `permission-deny-blank-message` |
 | `arg --max-budget-usd` on the wire | `"1e-05"` | `"1e-5"` | Python writes the budget with str() (subprocess_cli.py:563), Rust with the shortest round-trip form of f64. The two agree for fractional amounts and differ in exponent form and for a whole number (next entry); the CLI parses each spelling to the same number. | differential case `budget-in-exponent-form` |
 | `arg --max-budget-usd` on the wire | `"5"` | `"5.0"` | Rust types the budget as `f64`, so a whole-dollar amount is written as a float, where Python writes the `int` it was given with str(). The CLI parses both to the same number. | differential case `budget-as-integer` |
 | `env CLAUDE_CODE_ENTRYPOINT` on the wire | `"sdk-py"` | `"sdk-rs"` | Each SDK names itself to the CLI (subprocess_cli.py:767 sets sdk-py), and sending sdk-py would report Rust sessions as Python ones. CLI 2.1.334 does not know sdk-rs: it treats the session as no SDK, so the model sees the extra claude-code-guide agent, API requests carry the client platform of the interactive CLI, and telemetry counts another client (docs/validation/entrypoint-label.md, measured on 2.1.329). Two later switches also leave sdk-rs out while including sdk-py: the per-model client settings (from 2.1.331) and the 400,000-token auto-compact default (from 2.1.334); a caller gets that window back with CLAUDE_CODE_AUTO_COMPACT_WINDOW or the autoCompactWindow setting (docs/validation/entrypoint-switches-2.1.334.md). Only the CLI can close this; until then every Rust session differs from a Python one there. | every differential case |

@@ -52,7 +52,13 @@
 //!   fails the connect;
 //! - a control error response whose `error` is `null` reads as
 //!   `Unknown error` and one that is not a string as its JSON text, where
-//!   upstream gives the Python text `None` or the `repr` of the value.
+//!   upstream gives the Python text `None` or the `repr` of the value;
+//! - a permission callback's deny with a blank message is sent as
+//!   `Permission to use <tool> has been denied.`, where upstream sends the
+//!   message as given and the CLI then writes an error tool result with
+//!   empty content, which the API refuses; ported from the upstream branch
+//!   `fix/empty-deny-message` (`5446296`), not yet on an upstream tag
+//!   (`[wire.blank-deny-message]`).
 //!
 //! Where it behaves as upstream, through other means:
 //!

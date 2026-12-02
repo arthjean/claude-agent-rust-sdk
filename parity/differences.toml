@@ -85,6 +85,14 @@ rust = '["continue","suppressOutput","stopReason"]'
 category = "deliberate"
 reason = "Same cause as hook-output-key-order: field declaration order of SyncHookJSONOutput on the Rust side, the callback's own order on the Python side."
 
+[wire.blank-deny-message]
+case = "permission-deny-blank-message"
+location = "frame control_response:perm-1 /response/response/message"
+python = '""'
+rust = '"Permission to use Bash has been denied."'
+category = "deliberate"
+reason = "Ported from the upstream branch origin/fix/empty-deny-message@5446296, not yet on an upstream tag: a deny whose message is empty or blank (str.isspace, so U+001C to U+001F count) is sent as the sentence the CLI writes for its own denials. Python main sends the message as given (query.py:686-689), and the CLI then puts it in an error tool result with empty content, which the API refuses. Remove this entry when upstream-sync brings the same rule."
+
 [observed.unknown-message-kept]
 case = "message-stream"
 location = "journal message Unknown"

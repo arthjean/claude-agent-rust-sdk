@@ -1253,6 +1253,83 @@ async fn permission_results_use_the_wire_shapes() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_blank_deny_message_is_sent_as_the_cli_sentence() {
+    let options = ClaudeAgentOptions::builder()
+        .can_use_tool(async |_tool_name: String, input: Value, _context| {
+            let message = input["message"].as_str().unwrap_or_default().to_owned();
+            Ok(if input["interrupt"] == json!(true) {
+                PermissionResult::deny_and_interrupt(message)
+            } else {
+                PermissionResult::deny(message)
+            })
+        })
+        .build()
+        .unwrap();
+    let transport = cli();
+    let _client = connected(&transport, options).await;
+
+    let sentence = "Permission to use Bash has been denied.";
+    let cases = [
+        (
+            "d-1",
+            "",
+            false,
+            json!({"behavior": "deny", "message": sentence}),
+        ),
+        (
+            "d-2",
+            " \n\t",
+            false,
+            json!({"behavior": "deny", "message": sentence}),
+        ),
+        (
+            "d-3",
+            "\u{1c}\u{1d}\u{1e}\u{1f}",
+            false,
+            json!({"behavior": "deny", "message": sentence}),
+        ),
+        (
+            "d-4",
+            "\u{a0}",
+            false,
+            json!({"behavior": "deny", "message": sentence}),
+        ),
+        (
+            "d-5",
+            " not allowed ",
+            false,
+            json!({"behavior": "deny", "message": " not allowed "}),
+        ),
+        (
+            "d-6",
+            "",
+            true,
+            json!({"behavior": "deny", "message": sentence, "interrupt": true}),
+        ),
+    ];
+    for (request_id, message, interrupt, _) in &cases {
+        transport.push_frame(json!({
+            "type": "control_request",
+            "request_id": request_id,
+            "request": {
+                "subtype": "can_use_tool",
+                "tool_name": "Bash",
+                "input": {"message": message, "interrupt": interrupt},
+            },
+        }));
+    }
+    settle().await;
+
+    for (request_id, _, _, expected) in cases {
+        assert_eq!(
+            response_to(&transport, request_id).unwrap()["response"],
+            expected,
+            "{request_id}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn permission_callback_echoes_whole_tool_suggestions() {
     let options = ClaudeAgentOptions::builder()
         .can_use_tool(async |_tool_name, _input, context: ToolPermissionContext| {

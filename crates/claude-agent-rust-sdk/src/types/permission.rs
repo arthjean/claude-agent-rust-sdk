@@ -431,6 +431,11 @@ impl PermissionResult {
     }
 
     /// Denies the call without interrupting the run.
+    ///
+    /// A blank `message` (empty, or only whitespace) is sent to the CLI as
+    /// `Permission to use <tool> has been denied.`, the sentence the CLI
+    /// writes for its own denials, because the CLI can put the message in an
+    /// error tool result and the API refuses one with empty content.
     #[must_use]
     pub fn deny(message: impl Into<String>) -> Self {
         Self::Deny {
@@ -440,6 +445,8 @@ impl PermissionResult {
     }
 
     /// Denies the call and interrupts the run.
+    ///
+    /// A blank `message` is replaced as [`PermissionResult::deny`] describes.
     #[must_use]
     pub fn deny_and_interrupt(message: impl Into<String>) -> Self {
         Self::Deny {

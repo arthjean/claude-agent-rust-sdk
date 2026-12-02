@@ -205,6 +205,11 @@ async fn can_use_tool(shared: &Shared, request: &Value) -> Result<Value, String>
             response
         }
         PermissionResult::Deny { message, interrupt } => {
+            let message = if is_blank(&message) {
+                format!("Permission to use {tool_name} has been denied.")
+            } else {
+                message
+            };
             let mut response = json!({"behavior": "deny", "message": message});
             if interrupt {
                 response["interrupt"] = Value::Bool(true);
@@ -212,6 +217,16 @@ async fn can_use_tool(shared: &Shared, request: &Value) -> Result<Value, String>
             response
         }
     })
+}
+
+/// Whether a deny message is blank: empty, or only characters Python's
+/// `str.isspace` counts as whitespace. That is `char::is_whitespace` plus the
+/// separators U+001C to U+001F, so a message blank to the upstream branch
+/// `fix/empty-deny-message` (`5446296`) is blank here too.
+fn is_blank(message: &str) -> bool {
+    message
+        .chars()
+        .all(|character| character.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&character))
 }
 
 /// Converts the permission updates of an allow decision, all or none.
