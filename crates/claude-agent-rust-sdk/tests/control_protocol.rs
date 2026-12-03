@@ -1185,6 +1185,7 @@ async fn permission_callback_receives_the_tool_the_input_and_the_full_context() 
         context.description.as_deref(),
         Some("Removes the build directory")
     );
+    assert!(context.extra.is_empty(), "{:?}", context.extra);
     assert_eq!(seen[1].2, ToolPermissionContext::default());
 
     assert_eq!(
@@ -1198,6 +1199,77 @@ async fn permission_callback_receives_the_tool_the_input_and_the_full_context() 
     assert_eq!(
         response_to(&transport, "perm-2").unwrap()["response"],
         json!({"behavior": "allow", "updatedInput": {"file_path": "a"}})
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn permission_callback_reads_the_keys_the_context_does_not_type_in_extra() {
+    let seen = Recorder::<ToolPermissionContext>::new();
+    let options = {
+        let seen = seen.clone();
+        ClaudeAgentOptions::builder()
+            .can_use_tool(move |_tool_name, _input, context| {
+                seen.push(context);
+                async { Ok(PermissionResult::allow()) }
+            })
+            .build()
+            .unwrap()
+    };
+    let transport = cli();
+    let _client = connected(&transport, options).await;
+
+    let mut newer = permission_request("perm-1");
+    let request = newer["request"].as_object_mut().unwrap();
+    for (key, value) in [
+        ("protected_file", json!(true)),
+        ("hook_asked", json!(true)),
+        ("decision_reason_type", json!("rule")),
+        ("hook_ask_reason", json!("a hook asked")),
+        ("ask_rule_source", json!({"source": "projectSettings"})),
+    ] {
+        request.insert(key.to_owned(), value);
+    }
+    transport.push_frame(newer);
+
+    let mut mistyped = permission_request("perm-2");
+    let request = mistyped["request"].as_object_mut().unwrap();
+    request.insert("title".to_owned(), json!(5));
+    request.insert("agent_id".to_owned(), Value::Null);
+    request.insert(
+        "permission_suggestions".to_owned(),
+        json!({"not": "a list"}),
+    );
+    transport.push_frame(mistyped);
+    settle().await;
+
+    let seen = seen.all();
+    assert_eq!(seen.len(), 2);
+    let newer = &seen[0];
+    assert_eq!(
+        Value::Object(newer.extra.clone()),
+        json!({
+            "protected_file": true,
+            "hook_asked": true,
+            "decision_reason_type": "rule",
+            "hook_ask_reason": "a hook asked",
+            "ask_rule_source": {"source": "projectSettings"},
+        })
+    );
+    assert_eq!(newer.title.as_deref(), Some("Claude wants to delete build"));
+    assert_eq!(newer.tool_use_id.as_deref(), Some("toolu_7"));
+    assert_eq!(newer.suggestions.len(), 1);
+
+    let mistyped = &seen[1];
+    assert_eq!(mistyped.title, None);
+    assert_eq!(mistyped.agent_id, None);
+    assert!(mistyped.suggestions.is_empty());
+    assert_eq!(
+        Value::Object(mistyped.extra.clone()),
+        json!({"title": 5, "permission_suggestions": {"not": "a list"}})
+    );
+    assert_eq!(
+        response_to(&transport, "perm-2").unwrap()["response"]["behavior"],
+        "allow"
     );
 }
 

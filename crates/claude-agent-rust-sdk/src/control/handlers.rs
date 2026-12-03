@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use super::Shared;
+use crate::message_parser::{Keys, Reads, extra_keys};
 use crate::types::{
     HookContext, HookInput, PermissionResult, PermissionUpdate, ToolPermissionContext,
 };
@@ -145,6 +146,23 @@ fn required<'a>(request: &'a Value, subtype: &str, field: &str) -> Result<&'a Va
         .ok_or_else(|| format!("Missing required field in {subtype} request: '{field}'"))
 }
 
+/// The keys of a `can_use_tool` request that [`ToolPermissionContext`] or
+/// the callback arguments type; any other key, and a typed key of another
+/// JSON type, goes to [`ToolPermissionContext::extra`].
+const PERMISSION_REQUEST_KEYS: Keys = &[
+    ("subtype", Reads::Any),
+    ("tool_name", Reads::Any),
+    ("input", Reads::Any),
+    ("permission_suggestions", Reads::List),
+    ("tool_use_id", Reads::Str),
+    ("agent_id", Reads::Str),
+    ("blocked_path", Reads::Str),
+    ("decision_reason", Reads::Str),
+    ("title", Reads::Str),
+    ("display_name", Reads::Str),
+    ("description", Reads::Str),
+];
+
 /// Reads the request in upstream's order: `input` first, then the
 /// callback, then `tool_name`, so the same malformed request is refused for
 /// the same reason.
@@ -181,6 +199,10 @@ async fn can_use_tool(shared: &Shared, request: &Value) -> Result<Value, String>
         title: text("title"),
         display_name: text("display_name"),
         description: text("description"),
+        extra: request
+            .as_object()
+            .map(|request| extra_keys(request, PERMISSION_REQUEST_KEYS))
+            .unwrap_or_default(),
     };
 
     let decision = callback

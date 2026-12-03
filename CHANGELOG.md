@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `ToolPermissionContext::extra` holds every key of a `can_use_tool` request the context does not type, with its JSON value, and the value of a typed key of another JSON type, so a permission callback can read `protected_file`, `hook_asked`, and the other keys CLI 2.1.333 and 2.1.334 added. The Python SDK drops them.
+
 ### Changed
 
 - Upstream moved to Python SDK 0.2.189 and CLI 2.1.332.

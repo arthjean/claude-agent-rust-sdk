@@ -359,7 +359,7 @@ pub(crate) type Keys = &'static [(&'static str, Reads)];
 /// message read from it: every key outside `modeled`, and every modeled
 /// key whose value the typed field could not hold, so that no value of
 /// the wire is lost. A `null` reads as absent and is not kept.
-fn extra_keys(object: &Map<String, Value>, modeled: Keys) -> Map<String, Value> {
+pub(crate) fn extra_keys(object: &Map<String, Value>, modeled: Keys) -> Map<String, Value> {
     object
         .iter()
         .filter(

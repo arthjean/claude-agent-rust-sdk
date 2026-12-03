@@ -359,7 +359,7 @@ shape, not only spelling.
 | `ThinkingConfigDisabled` | `claude_agent_rust_sdk::ThinkingConfig::Disabled` | Adapted: Variant of `ThinkingConfig`. |
 | `ThinkingConfigEnabled` | `claude_agent_rust_sdk::ThinkingConfig::Enabled` | Adapted: Variant of `ThinkingConfig`. |
 | `ToolAnnotations` | `claude_agent_rust_sdk::ToolAnnotations` |  |
-| `ToolPermissionContext` | `claude_agent_rust_sdk::ToolPermissionContext` |  |
+| `ToolPermissionContext` | `claude_agent_rust_sdk::ToolPermissionContext` | Keeps the request keys it does not type, and a typed key of another JSON type, in `extra`, which Python lacks. |
 | `ToolResultBlock` | `claude_agent_rust_sdk::ToolResultBlock` |  |
 | `ToolUseBlock` | `claude_agent_rust_sdk::ToolUseBlock` |  |
 | `Transport` | `claude_agent_rust_sdk::Transport` | A trait; `SubprocessTransport` is the implementation that runs the CLI. |

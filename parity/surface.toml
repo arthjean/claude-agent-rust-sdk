@@ -84,7 +84,7 @@ ContextUsageCategory = { rust = "claude_agent_rust_sdk::ContextUsageCategory" }
 ContextUsageResponse = { rust = "claude_agent_rust_sdk::ContextUsageResponse", note = "Typed struct where Python returns the dictionary; it and its categories keep the keys they do not model in `extra`." }
 CanUseTool = { rust = "claude_agent_rust_sdk::CanUseTool" }
 CanUseToolShadowedWarning = { adapted = "claude_agent_rust_sdk::ClaudeAgentOptions::can_use_tool_shadowed_warning", note = "Rust has no warning categories: the method returns the text, which the SDK logs through `tracing` at connect." }
-ToolPermissionContext = { rust = "claude_agent_rust_sdk::ToolPermissionContext" }
+ToolPermissionContext = { rust = "claude_agent_rust_sdk::ToolPermissionContext", note = "Keeps the request keys it does not type, and a typed key of another JSON type, in `extra`, which Python lacks." }
 PermissionResult = { rust = "claude_agent_rust_sdk::PermissionResult" }
 PermissionResultAllow = { adapted = "claude_agent_rust_sdk::PermissionResult::Allow", note = "Variant of `PermissionResult`." }
 PermissionResultDeny = { adapted = "claude_agent_rust_sdk::PermissionResult::Deny", note = "Variant of `PermissionResult`." }

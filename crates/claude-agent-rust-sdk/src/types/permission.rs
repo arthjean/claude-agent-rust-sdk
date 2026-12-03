@@ -1,9 +1,14 @@
 //! Permission modes, permission updates, and the tool-permission callback.
 //!
-//! Differs from upstream in one deliberate way: a key of a permission
-//! suggestion this version does not model is kept in
-//! [`PermissionUpdate::extra`] and sent back with the suggestion, where
-//! upstream's `from_dict` drops it.
+//! Differs from upstream in two deliberate ways:
+//!
+//! - a key of a permission suggestion this version does not model is kept
+//!   in [`PermissionUpdate::extra`] and sent back with the suggestion,
+//!   where upstream's `from_dict` drops it;
+//! - a key of a `can_use_tool` request that [`ToolPermissionContext`] does
+//!   not type, and a typed key of another JSON type, is kept in
+//!   [`ToolPermissionContext::extra`], where upstream copies the keys it
+//!   types and drops the rest.
 
 use std::fmt;
 use std::future::Future;
@@ -382,6 +387,19 @@ pub struct ToolPermissionContext {
     pub display_name: Option<String>,
     /// Subtitle for the permission prompt.
     pub description: Option<String>,
+    /// Every key of the `can_use_tool` request this context does not type,
+    /// with its JSON value, and the value of a typed key whose JSON type the
+    /// field cannot hold (a `title` of `5`, for example), so nothing the CLI
+    /// sent is lost. A `null` reads as absent and is not kept.
+    ///
+    /// CLI 2.1.333 added `hook_asked`, `hook_ask_reason`,
+    /// `held_by_session_service`, `managed_rules_only`,
+    /// `plan_floor_ask_only`, and `ask_only_false_cause`; CLI 2.1.334 added
+    /// `ask_rule_source`, `command_reason`, and `protected_file`. Older CLIs
+    /// already send `decision_reason_type`, `classifier_approvable`,
+    /// `suppress_always_allow_rule`, and `mcp_server`. The upstream Python
+    /// SDK has no such field and drops these keys.
+    pub extra: Map<String, Value>,
 }
 
 /// Decision returned by the tool-permission callback.
