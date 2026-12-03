@@ -184,7 +184,7 @@ struct Inner {
     detail: Detail,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Detail {
     exit_code: Option<i32>,
     stderr: Option<String>,
@@ -238,6 +238,18 @@ impl Error {
                 },
             })),
         }
+    }
+
+    /// Returns the error with `text` appended to its message; the kind, the
+    /// source, and the data stay.
+    pub(crate) fn with_appended_message(self, text: &str) -> Self {
+        let inner = &self.0;
+        Self::with_detail(
+            inner.kind,
+            format!("{}{text}", inner.message),
+            inner.source.clone(),
+            inner.detail.clone(),
+        )
     }
 
     fn with_detail(

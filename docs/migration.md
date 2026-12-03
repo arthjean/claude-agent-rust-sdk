@@ -65,6 +65,17 @@ combinations Python checks at connect that need no call to the session store,
 such as `can_use_tool` together with `permission_prompt_tool_name`; the store
 of `continue_conversation` is checked at connect, as in Python.
 
+MCP servers given as a map travel differently. Python passes every server on
+the command line, in `--mcp-config`, where the other users of the machine can
+read the `env` and `headers` of each one. The crate sends the stdio, SSE, and
+HTTP servers in the initialize request instead, over the CLI's standard input,
+as the TypeScript SDK does since 0.3.333. This default,
+`McpServersDelivery::Initialize`, needs Claude Code 2.1.326 or newer; an older
+CLI fails the connection with an error that names the opt-out.
+`.mcp_servers_delivery(McpServersDelivery::Argv)` sends the command line Python
+sends. In-process servers stay on `--mcp-config` either way, and a JSON string
+or a file path (`McpServers::Json`, `McpServers::Path`) is passed as is.
+
 The crate names itself to the CLI with `CLAUDE_CODE_ENTRYPOINT=sdk-rs`, where
 Python sends `sdk-py`. The CLI does not know `sdk-rs` yet, so a Rust session
 misses two things a Python session gets: from CLI 2.1.331, the per-model client

@@ -33,6 +33,8 @@ pub(crate) struct SessionConfig {
     pub(crate) run_end_ceiling_ms: u64,
     pub(crate) bidirectional: bool,
     pub(crate) mcp: McpBridges,
+    /// Names of the MCP servers the initialize request carries.
+    pub(crate) initialize_mcp_servers: Vec<String>,
     pub(crate) mirror: Option<Arc<dyn TranscriptMirror>>,
 }
 
@@ -44,9 +46,17 @@ impl SessionConfig {
             .hooks
             .as_ref()
             .is_some_and(|hooks| !hooks.is_empty());
+        let initialize_mcp_servers = options
+            .mcp_servers
+            .split(options.mcp_servers_delivery)
+            .initialize
+            .keys()
+            .map(|name| (*name).to_owned())
+            .collect();
         Ok(Self {
             can_use_tool: options.can_use_tool.clone(),
             initialize_request: initialize_request(options, hooks.config),
+            initialize_mcp_servers,
             hook_callbacks: hooks.callbacks,
             blocks_on_failure: hooks.blocks_on_failure,
             initialize_timeout: initialize_timeout(
@@ -186,6 +196,13 @@ fn initialize_request(options: &ClaudeAgentOptions, hooks: Option<Value>) -> Val
     }
     if options.forward_subagent_text {
         request.insert("forwardSubagentText".to_owned(), json!(true));
+    }
+    let servers = options
+        .mcp_servers
+        .split(options.mcp_servers_delivery)
+        .initialize;
+    if !servers.is_empty() {
+        request.insert("mcpServers".to_owned(), json!(servers));
     }
     Value::Object(request)
 }

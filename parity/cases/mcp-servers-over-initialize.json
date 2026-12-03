@@ -1,0 +1,20 @@
+{
+  "name": "mcp-servers-over-initialize",
+  "description": "A stdio server with a secret in env and an HTTP server with a secret header, sent with the Rust default delivery: in the initialize request, where Python puts them on the command line.",
+  "scenario": {
+    "steps": [
+      {"expect": {"type": "control_request", "request": {"subtype": "initialize"}}},
+      {"control_response": {"commands": [], "mcp_servers_applied": true}},
+      {"expect": {"type": "user"}},
+      {"emit": {"type": "result", "subtype": "success", "duration_ms": 1, "duration_api_ms": 1, "is_error": false, "num_turns": 1, "session_id": "s", "result": "hello"}}
+    ]
+  },
+  "mcp_servers_delivery": "initialize",
+  "options": {
+    "mcp_servers": {
+      "local": {"type": "stdio", "command": "node", "args": ["server.js"], "env": {"TOKEN": "secret-env-value"}},
+      "remote": {"type": "http", "url": "https://example.invalid/mcp", "headers": {"Authorization": "Bearer secret-header-value"}}
+    }
+  },
+  "prompt": "Say hello"
+}

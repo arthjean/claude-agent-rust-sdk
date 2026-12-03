@@ -14,6 +14,12 @@
 //!   `[wire.sandbox-extra-args-*]` entries);
 //! - a stdio MCP server is written without its `type` key, which the CLI
 //!   reads as stdio when missing (`[wire.stdio-server-type-key]`);
+//! - with the default [`McpServersDelivery::Initialize`](crate::McpServersDelivery),
+//!   the servers of a map other than the in-process ones are left out of
+//!   `--mcp-config` and `--await-initialize` is added, so the CLI reads
+//!   them from the initialize request, as the TypeScript SDK does since
+//!   0.3.333, and their secrets stay off the command line
+//!   (`[wire.mcp-servers-over-initialize-*]`);
 //! - the budget is written in the shortest round-trip form of `f64`
 //!   (`[wire.budget-exponent-spelling]`, `[wire.budget-integer-spelling]`).
 
@@ -122,10 +128,14 @@ pub(crate) fn build_arguments(
     }
 
     match &options.mcp_servers {
-        McpServers::Map(servers) => {
-            if !servers.is_empty() {
-                let config = serde_json::json!({ "mcpServers": servers });
+        McpServers::Map(_) => {
+            let split = options.mcp_servers.split(options.mcp_servers_delivery);
+            if !split.argv.is_empty() {
+                let config = serde_json::json!({ "mcpServers": split.argv });
                 arguments.pair("--mcp-config", config.to_string());
+            }
+            if !split.initialize.is_empty() {
+                arguments.flag("--await-initialize");
             }
         }
         McpServers::Json(json) => {

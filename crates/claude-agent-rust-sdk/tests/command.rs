@@ -7,10 +7,11 @@ use std::path::PathBuf;
 use claude_agent_rust_sdk::ErrorKind;
 use claude_agent_rust_sdk::{
     AgentDefinition, ClaudeAgentOptions, ClaudeAgentOptionsBuilder, EffortLevel, Error, McpServers,
-    McpStdioServerConfig, PermissionMode, SandboxNetworkConfig, SandboxSettings, SdkBeta,
-    SdkPluginConfig, SessionKey, SessionStore, SessionStoreEntry, SessionStoreError, SettingSource,
-    Skills, SubprocessTransport, SystemPrompt, SystemPromptCustom, SystemPromptFile,
-    SystemPromptPreset, TaskBudget, ThinkingConfig, ThinkingDisplay, Tools, ToolsPreset,
+    McpServersDelivery, McpStdioServerConfig, PermissionMode, SandboxNetworkConfig,
+    SandboxSettings, SdkBeta, SdkPluginConfig, SessionKey, SessionStore, SessionStoreEntry,
+    SessionStoreError, SettingSource, Skills, SubprocessTransport, SystemPrompt,
+    SystemPromptCustom, SystemPromptFile, SystemPromptPreset, TaskBudget, ThinkingConfig,
+    ThinkingDisplay, Tools, ToolsPreset,
 };
 use serde_json::{Value, json};
 
@@ -640,6 +641,7 @@ fn dash_leading_extra_arg_value_uses_the_equals_form() {
 fn mcp_servers_map_is_wrapped_and_the_sdk_instance_is_removed() {
     let command = build(
         options()
+            .mcp_servers_delivery(McpServersDelivery::Argv)
             .mcp_server(
                 "test-server",
                 McpStdioServerConfig::new("/path/to/server").args(["--option", "value"]),
@@ -1446,10 +1448,15 @@ fn keys_the_crate_does_not_model_reach_the_cli_in_sandbox_and_mcp_settings() {
         .enabled(true)
         .extra_field("allowNestedUserNamespaces", true)
         .network(SandboxNetworkConfig::new().extra_field("futureNetworkKey", "on"));
-    let command = build(options().sandbox(sandbox).mcp_server(
-        "slow",
-        McpStdioServerConfig::new("/path/to/server").extra_field("timeout", 5000),
-    ));
+    let command = build(
+        options()
+            .sandbox(sandbox)
+            .mcp_servers_delivery(McpServersDelivery::Argv)
+            .mcp_server(
+                "slow",
+                McpStdioServerConfig::new("/path/to/server").extra_field("timeout", 5000),
+            ),
+    );
     assert_eq!(
         settings_value(&command),
         json!({
@@ -1477,15 +1484,18 @@ fn a_server_config_of_a_kind_the_crate_does_not_model_sits_next_to_an_in_process
     let raw = claude_agent_rust_sdk::McpServerConfig::Raw(raw);
     assert_eq!(raw.type_name(), "ws");
     let command = build(
-        options().mcp_server("future", raw).mcp_server(
-            "in-process",
-            claude_agent_rust_sdk::create_sdk_mcp_server(
-                "calculator",
-                None,
-                Vec::<claude_agent_rust_sdk::SdkMcpTool>::new(),
-            )
-            .unwrap(),
-        ),
+        options()
+            .mcp_servers_delivery(McpServersDelivery::Argv)
+            .mcp_server("future", raw)
+            .mcp_server(
+                "in-process",
+                claude_agent_rust_sdk::create_sdk_mcp_server(
+                    "calculator",
+                    None,
+                    Vec::<claude_agent_rust_sdk::SdkMcpTool>::new(),
+                )
+                .unwrap(),
+            ),
     );
     let config: Value = serde_json::from_str(value_of(&command, "--mcp-config")).unwrap();
     assert_eq!(

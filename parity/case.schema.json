@@ -26,6 +26,10 @@
       "description": "Options, keyed by the field names of the Python ClaudeAgentOptions, in their Python shapes.",
       "type": "object"
     },
+    "mcp_servers_delivery": {
+      "description": "How the Rust driver delivers the MCP servers of `options`: \"initialize\" (the Rust default) or \"argv\" (the only delivery of the Python SDK). The Rust driver uses \"argv\" when the key is absent and fails on any other value; the Python driver ignores the key.",
+      "type": "string"
+    },
     "prompt": {
       "description": "Prompt of the one-shot query: a string, or a list of user messages sent as a stream.",
       "$ref": "#/$defs/prompt"

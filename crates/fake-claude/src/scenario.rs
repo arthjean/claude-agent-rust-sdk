@@ -24,7 +24,12 @@
 //!   `fake_env`, the value of each variable named in `report_env`, and
 //!   `fake_pid`, the identifier of the process.
 //! - `auto_reply`: answers every `control_request` read from stdin with a
-//!   success response, as soon as it arrives. Defaults to `false`.
+//!   success response, as soon as it arrives. Defaults to `false`. The
+//!   response is empty, except to an initialize request that carries
+//!   `mcpServers`: there it holds `mcp_servers_applied`, `true` when the
+//!   process was started with `--await-initialize` and `false` otherwise,
+//!   as CLI 2.1.326 and newer answer; with an older `claude_code_version`
+//!   (or `null`) the key is left out, as those CLIs do.
 //! - `read_stdin`: whether stdin is read at all. Defaults to `true`. When
 //!   `false`, nothing drains stdin, so a writer eventually blocks.
 //! - `stdin_pause`: `{"after_lines": k, "ms": n}` stops reading stdin for

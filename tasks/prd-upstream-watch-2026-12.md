@@ -6,6 +6,7 @@
 | Version | Date | Author | Summary |
 |---------|------|--------|---------|
 | 1.0 | 2026-12-02 | Arthur Jean | Initial draft, from the upstream watch of 2026-12-02 |
+| 1.1 | 2026-12-03 | Arthur Jean | US-088 validated on CLI 2.1.332: the mixed delivery works, and `mcp_status` lists the in-process server once it has answered the CLI's MCP handshake (docs/validation/mcp-servers-over-initialize.md). `Initialize` stays the default |
 
 ## Problem Statement
 

@@ -33,6 +33,12 @@
 //!
 //! `cli_path` is set by the driver, so a case cannot set it.
 //!
+//! `mcp_servers_delivery`, a key of the case next to `options` since Python
+//! has no such option, is `"initialize"` or `"argv"`. Without it the driver
+//! uses `McpServersDelivery::Argv`, the delivery of the Python SDK, so a
+//! case compares the two SDKs on the same command line unless it asks for
+//! the Rust default.
+//!
 //! Options are applied, and hook events registered, in the order the case
 //! writes them, as the Python driver does: the order of hook events decides
 //! the callback ids the SDK sends in the initialize request.
@@ -42,11 +48,12 @@ use std::path::PathBuf;
 use claude_agent_rust_sdk::{
     AgentDefinition, AgentEffort, AgentMcpServer, AgentMemory, AsyncHookOutput, CanUseTool,
     ClaudeAgentOptions, ClaudeAgentOptionsBuilder, EffortLevel, HookCallback, HookMatcher,
-    HookOutput, McpRemoteServerConfig, McpServerConfig, McpServers, McpStdioServerConfig,
-    PermissionMode, PermissionResult, PermissionUpdate, SandboxSettings, SdkBeta, SdkMcpTool,
-    SdkPluginConfig, SettingSource, Skills, StderrCallback, SyncHookOutput, SystemPrompt,
-    SystemPromptCustom, SystemPromptFile, SystemPromptPreset, TaskBudget, ThinkingConfig,
-    ToolAnnotations, ToolContent, ToolResult, Tools, ToolsPreset, create_sdk_mcp_server,
+    HookOutput, McpRemoteServerConfig, McpServerConfig, McpServers, McpServersDelivery,
+    McpStdioServerConfig, PermissionMode, PermissionResult, PermissionUpdate, SandboxSettings,
+    SdkBeta, SdkMcpTool, SdkPluginConfig, SettingSource, Skills, StderrCallback, SyncHookOutput,
+    SystemPrompt, SystemPromptCustom, SystemPromptFile, SystemPromptPreset, TaskBudget,
+    ThinkingConfig, ToolAnnotations, ToolContent, ToolResult, Tools, ToolsPreset,
+    create_sdk_mcp_server,
 };
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -59,7 +66,12 @@ pub(crate) fn build(text: &str, cli: PathBuf) -> Result<ClaudeAgentOptions, Fail
         |error: serde_json::Error| Failure::Failed(format!("`options` cannot be read: {error}"));
     let ordered: Ordered = serde_json::from_str(text).map_err(unreadable)?;
     let events: HookEvents = serde_json::from_str(text).map_err(unreadable)?;
-    let mut builder = ClaudeAgentOptions::builder().cli_path(cli);
+    let delivery: Delivery = serde_json::from_str(text).map_err(unreadable)?;
+    let mut builder = ClaudeAgentOptions::builder()
+        .cli_path(cli)
+        .mcp_servers_delivery(mcp_servers_delivery(
+            delivery.mcp_servers_delivery.as_ref(),
+        )?);
     for (name, value) in &ordered.options {
         builder = if name == "hooks" {
             hooks(builder, &events.options.hooks, value)?
@@ -162,6 +174,25 @@ fn apply(
         "client_app" => builder.client_app(field.text()?),
         _ => return Err(Failure::Unsupported(format!("option {name}"))),
     })
+}
+
+/// The MCP server delivery a case asks for.
+#[derive(serde::Deserialize)]
+struct Delivery {
+    #[serde(default)]
+    mcp_servers_delivery: Option<Value>,
+}
+
+/// Reads the `mcp_servers_delivery` of a case: `Argv` when absent.
+fn mcp_servers_delivery(value: Option<&Value>) -> Result<McpServersDelivery, Failure> {
+    match value {
+        None => Ok(McpServersDelivery::Argv),
+        Some(Value::String(name)) if name == "argv" => Ok(McpServersDelivery::Argv),
+        Some(Value::String(name)) if name == "initialize" => Ok(McpServersDelivery::Initialize),
+        Some(other) => Err(Failure::Failed(format!(
+            "unknown mcp_servers_delivery {other}: expected \"initialize\" or \"argv\""
+        ))),
+    }
 }
 
 /// The options of a case, in the order the case writes them.
@@ -644,5 +675,47 @@ fn hook_output(field: &Field<'_>, output: &Value) -> Result<HookOutput, Failure>
         Ok(HookOutput::Async(canned.decode::<AsyncHookOutput>()?))
     } else {
         Ok(HookOutput::Sync(canned.decode::<SyncHookOutput>()?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use claude_agent_rust_sdk::McpServersDelivery;
+
+    use super::build;
+    use crate::Failure;
+
+    fn delivery(case: &str) -> Result<McpServersDelivery, Failure> {
+        build(case, PathBuf::from("claude")).map(|options| options.mcp_servers_delivery)
+    }
+
+    #[test]
+    fn a_case_without_a_delivery_sends_mcp_servers_on_the_command_line_as_python_does() {
+        assert!(matches!(
+            delivery(r#"{"options": {}}"#),
+            Ok(McpServersDelivery::Argv)
+        ));
+    }
+
+    #[test]
+    fn a_case_can_ask_for_either_delivery() {
+        let initialize = r#"{"mcp_servers_delivery": "initialize", "options": {}}"#;
+        assert!(matches!(
+            delivery(initialize),
+            Ok(McpServersDelivery::Initialize)
+        ));
+        let argv = r#"{"mcp_servers_delivery": "argv", "options": {}}"#;
+        assert!(matches!(delivery(argv), Ok(McpServersDelivery::Argv)));
+    }
+
+    #[test]
+    fn an_unknown_delivery_fails_the_case_and_names_the_value() {
+        let case = r#"{"mcp_servers_delivery": "stdin", "options": {}}"#;
+        let Err(Failure::Failed(reason)) = delivery(case) else {
+            panic!("an unknown delivery was accepted");
+        };
+        assert!(reason.contains("\"stdin\""), "{reason}");
     }
 }

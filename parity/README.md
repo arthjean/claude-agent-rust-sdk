@@ -58,6 +58,7 @@ A case is one JSON file of `cases/`, named after the case, and checked against `
 | `description` | What the case exercises |
 | `scenario` | The `fake-claude` scenario, inline, or the name of a file of `scenarios/` |
 | `options` | Options keyed by the field names of the Python `ClaudeAgentOptions`, in their Python shapes |
+| `mcp_servers_delivery` | Rust driver only: `"initialize"` (the Rust default) or `"argv"` (the delivery of the Python SDK). Absent means `"argv"`, so the two SDKs send MCP servers the same way unless a case asks for the Rust default; another value fails the case |
 | `prompt` | For a one-shot `query`: a string, or a list of user messages sent as a stream |
 | `steps` | For the interactive client instead: the steps played in order |
 | `process_env` | Variables of the driver process itself, which the SDK inherits |

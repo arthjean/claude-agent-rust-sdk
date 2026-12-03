@@ -6,8 +6,8 @@ use indexmap::IndexMap;
 use serde_json::Value;
 
 use super::config::{
-    AgentDefinition, EffortLevel, McpServerConfig, McpServers, SandboxSettings, SdkBeta,
-    SdkPluginConfig, SettingSource, Skills, StderrCallback, SystemPrompt, TaskBudget,
+    AgentDefinition, EffortLevel, McpServerConfig, McpServers, McpServersDelivery, SandboxSettings,
+    SdkBeta, SdkPluginConfig, SettingSource, Skills, StderrCallback, SystemPrompt, TaskBudget,
     ThinkingConfig, Tools,
 };
 use super::hook::{HookEvent, HookMatcher};
@@ -35,6 +35,10 @@ pub struct ClaudeAgentOptions {
     pub system_prompt: Option<SystemPrompt>,
     /// MCP server configurations.
     pub mcp_servers: McpServers,
+    /// How the servers of an [`McpServers::Map`] reach the CLI: in the
+    /// initialize request by default, which needs Claude Code 2.1.326 or
+    /// newer, or on the command line.
+    pub mcp_servers_delivery: McpServersDelivery,
     /// Uses only the MCP servers given in `mcp_servers`, ignoring every
     /// other MCP configuration the CLI would load.
     pub strict_mcp_config: bool,
@@ -178,6 +182,7 @@ impl std::fmt::Debug for ClaudeAgentOptions {
             allowed_tools,
             system_prompt,
             mcp_servers,
+            mcp_servers_delivery,
             strict_mcp_config,
             permission_mode,
             continue_conversation,
@@ -229,6 +234,7 @@ impl std::fmt::Debug for ClaudeAgentOptions {
             .field("allowed_tools", allowed_tools)
             .field("system_prompt", system_prompt)
             .field("mcp_servers", mcp_servers)
+            .field("mcp_servers_delivery", mcp_servers_delivery)
             .field("strict_mcp_config", strict_mcp_config)
             .field("permission_mode", permission_mode)
             .field("continue_conversation", continue_conversation)
@@ -288,6 +294,7 @@ impl Default for ClaudeAgentOptions {
             allowed_tools: Vec::new(),
             system_prompt: None,
             mcp_servers: McpServers::default(),
+            mcp_servers_delivery: McpServersDelivery::default(),
             strict_mcp_config: false,
             permission_mode: None,
             continue_conversation: false,
@@ -526,6 +533,8 @@ impl ClaudeAgentOptionsBuilder {
         some system_prompt: SystemPrompt;
         /// Sets the MCP servers.
         flag mcp_servers: McpServers;
+        /// Sets how the servers of an [`McpServers::Map`] reach the CLI.
+        flag mcp_servers_delivery: McpServersDelivery;
         /// Uses only the MCP servers given in the options.
         flag strict_mcp_config: bool;
         /// Sets the permission mode.

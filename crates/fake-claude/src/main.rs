@@ -131,13 +131,21 @@ struct Player {
 impl Player {
     fn start(scenario: &Scenario, arguments: Vec<String>, recorder: Recorder) -> Self {
         let output = SharedOutput::default();
+        let awaits_initialize = arguments
+            .iter()
+            .any(|argument| argument == AWAIT_INITIALIZE);
         if scenario.init {
             emit(&output, &init_frame(scenario, arguments));
         }
         let (sender, input) = channel();
         if scenario.read_stdin {
             let reader_output = Arc::clone(&output);
-            let auto_reply = scenario.auto_reply;
+            let auto_reply = scenario.auto_reply.then(|| AutoReply {
+                applies_mcp_servers: reads_mcp_servers_over_initialize(
+                    scenario.claude_code_version.as_deref(),
+                )
+                .then_some(awaits_initialize),
+            });
             let pause = scenario.stdin_pause;
             std::thread::spawn(move || {
                 read_input(&reader_output, &sender, auto_reply, pause, &recorder);
@@ -340,10 +348,33 @@ fn has_console_window() -> Option<bool> {
     None
 }
 
+/// How `auto_reply` answers.
+#[derive(Clone, Copy)]
+struct AutoReply {
+    /// The `mcp_servers_applied` of the answer to an initialize request
+    /// that carries `mcpServers`: whether the CLI was started with
+    /// `--await-initialize`, or `None` for a version that predates the key.
+    applies_mcp_servers: Option<bool>,
+}
+
+/// The flag that makes the CLI wait for the initialize request before it
+/// loads its MCP servers.
+const AWAIT_INITIALIZE: &str = "--await-initialize";
+
+/// Whether a CLI of this version answers `mcp_servers_applied`: 2.1.326
+/// and newer do. A version that does not parse counts as new.
+fn reads_mcp_servers_over_initialize(version: Option<&str>) -> bool {
+    let Some(version) = version else {
+        return false;
+    };
+    let parts: Option<Vec<u64>> = version.split('.').map(|part| part.parse().ok()).collect();
+    parts.is_none_or(|parts| parts >= vec![2, 1, 326])
+}
+
 fn read_input(
     output: &SharedOutput,
     sender: &Sender<Input>,
-    auto_reply: bool,
+    auto_reply: Option<AutoReply>,
     pause: Option<StdinPause>,
     recorder: &Recorder,
 ) {
@@ -370,7 +401,7 @@ fn read_input(
 fn read_line(
     output: &SharedOutput,
     sender: &Sender<Input>,
-    auto_reply: bool,
+    auto_reply: Option<AutoReply>,
     recorder: &Recorder,
     line: &str,
 ) -> bool {
@@ -381,7 +412,15 @@ fn read_line(
     };
     if frame.get("type").and_then(Value::as_str) == Some("control_request") {
         remember_hook_callback(output, &frame);
-        if auto_reply {
+        if let Some(auto_reply) = auto_reply {
+            let mut payload = Map::new();
+            let request = &frame["request"];
+            if request["subtype"] == "initialize"
+                && request.get("mcpServers").is_some()
+                && let Some(applied) = auto_reply.applies_mcp_servers
+            {
+                payload.insert("mcp_servers_applied".to_owned(), Value::Bool(applied));
+            }
             emit(
                 output,
                 &json!({
@@ -389,7 +428,7 @@ fn read_line(
                     "response": {
                         "subtype": "success",
                         "request_id": frame.get("request_id").cloned().unwrap_or(Value::Null),
-                        "response": {},
+                        "response": payload,
                     },
                 }),
             );
@@ -460,7 +499,28 @@ mod tests {
     use super::{
         EXIT_BAD_SCENARIO, EXIT_INPUT_CLOSED, EXIT_RECORD_UNWRITABLE, EXIT_UNMET_EXPECTATION,
     };
-    use super::{SharedOutput, remember_hook_callback, substitute};
+    use super::{
+        SharedOutput, reads_mcp_servers_over_initialize, remember_hook_callback, substitute,
+    };
+
+    #[test]
+    fn mcp_servers_applied_is_answered_from_2_1_326() {
+        for (version, answers) in [
+            (Some("2.1.326"), true),
+            (Some("2.1.332"), true),
+            (Some("3.0.0"), true),
+            (Some("dev"), true),
+            (Some("2.1.325"), false),
+            (Some("2.0.0"), false),
+            (None, false),
+        ] {
+            assert_eq!(
+                reads_mcp_servers_over_initialize(version),
+                answers,
+                "{version:?}"
+            );
+        }
+    }
 
     #[test]
     fn exit_codes_are_distinct_and_non_zero() {

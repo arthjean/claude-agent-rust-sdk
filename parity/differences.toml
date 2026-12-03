@@ -61,6 +61,27 @@ python = '"stdio"'
 category = "deliberate"
 reason = "Python passes the server dictionary as the caller wrote it; the typed Rust config never writes the type of a stdio server, which the CLI reads as stdio when missing. Documented in the module docs of src/types/config.rs."
 
+[wire.mcp-servers-over-initialize-flag]
+case = "mcp-servers-over-initialize"
+location = "arg --await-initialize"
+rust = 'true'
+category = "deliberate"
+reason = "The flag makes the CLI wait for the initialize request before it loads its MCP servers, so it reads those the request carries. The Rust default (McpServersDelivery::Initialize) follows the TypeScript SDK, which made the initialize request its default delivery in 0.3.333: the arguments of a process can be read by the other users of the machine, and a server's env or headers often hold secrets. Python always passes every server on the command line (subprocess_cli.py:616-641). In-process servers, a JSON text, and a path stay on --mcp-config; McpServersDelivery::Argv restores the Python command line. Needs CLI 2.1.326 or newer (docs/validation/mcp-servers-over-initialize.md)."
+
+[wire.mcp-servers-over-initialize-argv]
+case = "mcp-servers-over-initialize"
+location = "arg --mcp-config"
+python = '{"mcpServers":{"local":{"type":"stdio","command":"node","args":["server.js"],"env":{"TOKEN":"secret-env-value"}},"remote":{"type":"http","url":"https://example.invalid/mcp","headers":{"Authorization":"Bearer secret-header-value"}}}}'
+category = "deliberate"
+reason = "With no in-process server, nothing is left for --mcp-config, so the secrets of both servers stay off the command line. The Rust default (McpServersDelivery::Initialize) follows the TypeScript SDK, which made the initialize request its default delivery in 0.3.333: the arguments of a process can be read by the other users of the machine, and a server's env or headers often hold secrets. Python always passes every server on the command line (subprocess_cli.py:616-641). In-process servers, a JSON text, and a path stay on --mcp-config; McpServersDelivery::Argv restores the Python command line. Needs CLI 2.1.326 or newer (docs/validation/mcp-servers-over-initialize.md)."
+
+[wire.mcp-servers-over-initialize-request]
+case = "mcp-servers-over-initialize"
+location = "frame control_request:initialize /request/mcpServers"
+rust = '{"local":{"command":"node","args":["server.js"],"env":{"TOKEN":"secret-env-value"}},"remote":{"type":"http","url":"https://example.invalid/mcp","headers":{"Authorization":"Bearer secret-header-value"}}}'
+category = "deliberate"
+reason = "The servers travel over stdin, each written as --mcp-config would write it (so a stdio server has no type key, as [wire.stdio-server-type-key] records). The Rust default (McpServersDelivery::Initialize) follows the TypeScript SDK, which made the initialize request its default delivery in 0.3.333: the arguments of a process can be read by the other users of the machine, and a server's env or headers often hold secrets. Python always passes every server on the command line (subprocess_cli.py:616-641). In-process servers, a JSON text, and a path stay on --mcp-config; McpServersDelivery::Argv restores the Python command line. Needs CLI 2.1.326 or newer (docs/validation/mcp-servers-over-initialize.md)."
+
 [wire.validation-message-quotes]
 case = "mcp-tools-call"
 location = "frame control_response:mcp-4 /response/response/mcp_response/result/content/0/text"

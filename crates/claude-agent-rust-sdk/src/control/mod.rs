@@ -67,7 +67,15 @@
 //!   `keep_alive` line and a failing exit still ends with
 //!   [`ErrorKind::ResultError`](crate::ErrorKind::ResultError), where
 //!   upstream forgets the error result on that line and raises the process
-//!   error (`[behavior.keep-alive-keeps-error-result]`).
+//!   error (`[behavior.keep-alive-keeps-error-result]`);
+//! - with [`McpServersDelivery::Initialize`](crate::McpServersDelivery),
+//!   the default, the initialize request carries the MCP servers that are
+//!   not in-process, where upstream sends none there
+//!   (`[wire.mcp-servers-over-initialize-request]`). A response without
+//!   `mcp_servers_applied` fails the connect before any prompt, naming the
+//!   opt-out; `false` lets the session run with one warning; and a CLI that
+//!   exits on `--await-initialize` gets the same opt-out appended to its
+//!   process error. The TypeScript SDK draws the same lines.
 //!
 //! Where it behaves as upstream, through other means:
 //!
@@ -133,6 +141,30 @@ pub(crate) const CAN_USE_TOOL_SHADOWED_TARGET: &str =
 /// The `code` field of that warning, the code the TypeScript SDK gives the
 /// same condition.
 pub(crate) const CAN_USE_TOOL_SHADOWED_CODE: &str = "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED";
+
+/// The `tracing` target of the warning that the CLI did not apply the MCP
+/// servers of the initialize request.
+pub(crate) const MCP_SERVERS_NOT_APPLIED_TARGET: &str =
+    "claude_agent_rust_sdk::mcp_servers_not_applied";
+
+/// The `code` field of that warning, the code the TypeScript SDK gives the
+/// same condition.
+pub(crate) const MCP_SERVERS_NOT_APPLIED_CODE: &str = "CLAUDE_SDK_MCP_SERVERS_NOT_APPLIED";
+
+/// What a CLI older than 2.1.261 writes when started with
+/// `--await-initialize`, the flag of initialize delivery.
+const UNKNOWN_AWAIT_INITIALIZE: &str = "unknown option '--await-initialize'";
+
+/// The end of the error of a CLI that cannot read MCP servers from the
+/// initialize request.
+const INITIALIZE_DELIVERY_HINT: &str = "Reading MCP servers from the initialize request needs \
+     Claude Code 2.1.326 or newer: update Claude Code, or set \
+     McpServersDelivery::Argv to pass the servers on the command line.";
+
+/// How long a failed initialize waits for the reader to report how the CLI
+/// exited, when the failure was a write to a process that had already
+/// ended.
+const EXIT_REPORT_GRACE: Duration = Duration::from_secs(5);
 
 pub(crate) use initialize::SessionConfig;
 use run_end::RunEndTracker;
@@ -213,6 +245,8 @@ struct Shared {
     mirror_errors: mpsc::WeakSender<Result<Value>>,
     closing: tokio::sync::Mutex<bool>,
     resume: Mutex<Option<ResumeDir>>,
+    /// Set once the reader has stopped and `reader_end` says why.
+    reader_done: tokio::sync::watch::Sender<bool>,
 }
 
 struct State {
@@ -451,6 +485,7 @@ impl Drop for ReaderFinish {
         if let Some(error) = lost {
             let _ = self.outbox.try_send(Err(error));
         }
+        self.shared.reader_done.send_replace(true);
         self.shared.run.finish();
     }
 }
@@ -742,6 +777,7 @@ impl ControlSession {
             }),
             closing: tokio::sync::Mutex::new(false),
             resume: Mutex::new(None),
+            reader_done: tokio::sync::watch::Sender::new(false),
         });
         if let Some(mirror) = &shared.config.mirror {
             mirror.attach(MirrorErrorReporter::new(shared.mirror_errors.clone()));
@@ -832,9 +868,14 @@ impl ControlSession {
 
     async fn initialize(&self) -> Result<Value> {
         let config = &self.shared.config;
-        let response = self
+        let response = match self
             .send_control_request(config.initialize_request.clone(), config.initialize_timeout)
-            .await?;
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => return Err(self.initialize_failure(error).await),
+        };
+        self.check_mcp_servers_applied(&response)?;
         if config.blocks_on_failure {
             if !truthy(response.get("hook_on_failure_supported")) {
                 return Err(Error::unsupported(
@@ -853,6 +894,73 @@ impl ControlSession {
         }
         self.shared.state().initialization = Some(response.clone());
         Ok(response)
+    }
+
+    /// Checks that the CLI read the MCP servers of the initialize request.
+    ///
+    /// A CLI that answers without `mcp_servers_applied` predates initialize
+    /// delivery (2.1.261 to 2.1.325): the session would run without the
+    /// servers, so it is refused before any prompt. `false` means the CLI
+    /// had loaded its servers before the request arrived, as when a wrapper
+    /// starts it without `--await-initialize`: the session proceeds, with
+    /// one warning. The TypeScript SDK draws the same line.
+    fn check_mcp_servers_applied(&self, response: &Value) -> Result<()> {
+        let servers = &self.shared.config.initialize_mcp_servers;
+        if servers.is_empty() {
+            return Ok(());
+        }
+        match response.get("mcp_servers_applied") {
+            None | Some(Value::Null) => Err(Error::unsupported(format!(
+                "This Claude Code is too old to read MCP servers over stdin, which is how this \
+                 SDK sends them by default, so the session was ended and no prompt was sent. \
+                 {INITIALIZE_DELIVERY_HINT}"
+            ))),
+            Some(Value::Bool(false)) => {
+                tracing::warn!(
+                    target: MCP_SERVERS_NOT_APPLIED_TARGET,
+                    code = MCP_SERVERS_NOT_APPLIED_CODE,
+                    "Claude Code did not apply the MCP servers sent in the initialize request \
+                     ({}), because it loaded its servers before the request arrived (it was \
+                     started without --await-initialize). The session runs without them; set \
+                     McpServersDelivery::Argv to pass them on the command line.",
+                    servers.join(", ")
+                );
+                Ok(())
+            }
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// Explains a failed initialize when MCP servers went through it: a CLI
+    /// older than 2.1.261 exits at once on `--await-initialize`, and its
+    /// error gains the hint that names the opt-out.
+    ///
+    /// When the CLI exits before the request is written, the write fails
+    /// first, with a connection error; the reader then reports the exit,
+    /// with the error output, so that report is the error returned.
+    async fn initialize_failure(&self, error: Error) -> Error {
+        if self.shared.config.initialize_mcp_servers.is_empty() {
+            return error;
+        }
+        let error = if error.kind() == ErrorKind::ConnectionClosed {
+            let mut done = self.shared.reader_done.subscribe();
+            let _ = tokio::time::timeout(EXIT_REPORT_GRACE, done.wait_for(|done| *done)).await;
+            match &self.shared.state().reader_end {
+                Some(ReaderEnd::Failed(exit)) if exit.kind() == ErrorKind::Process => exit.clone(),
+                _ => error,
+            }
+        } else {
+            error
+        };
+        if error.kind() == ErrorKind::Process
+            && error
+                .stderr()
+                .is_some_and(|stderr| stderr.contains(UNKNOWN_AWAIT_INITIALIZE))
+        {
+            error.with_appended_message(&format!(" {INITIALIZE_DELIVERY_HINT}"))
+        } else {
+            error
+        }
     }
 
     /// The response to the initialize request, once the handshake is done.

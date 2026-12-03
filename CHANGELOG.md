@@ -9,6 +9,7 @@
 
 ### Changed
 
+- MCP servers given as a map now reach the CLI in the initialize request by default, so the `env` of a stdio server and the `headers` of an SSE or HTTP server no longer appear in the CLI's command line, which other users of the machine can read. The new option `mcp_servers_delivery` (`McpServersDelivery::Initialize`, the default, or `McpServersDelivery::Argv`) chooses; `Argv` restores the previous command line, the one the Python SDK sends. Initialize delivery needs Claude Code 2.1.326 or newer: an older CLI fails `connect` with an `Unsupported` error whose message names `McpServersDelivery::Argv`; before 2.1.261 the CLI exits on `--await-initialize`, and the `Process` error names it too when a `stderr` callback captured the CLI's `unknown option '--await-initialize'`. A CLI that answers it did not apply the servers lets the session run, with a warning (`CLAUDE_SDK_MCP_SERVERS_NOT_APPLIED`). In-process servers, `McpServers::Json`, and `McpServers::Path` still use `--mcp-config`. The TypeScript SDK made the same change in 0.3.333.
 - Upstream moved to Python SDK 0.2.189 and CLI 2.1.332.
 - The `keep_alive` lines CLI 2.1.333 and newer write every 30 seconds while they wait on background work with stdin closed no longer reach the application as `Message::Unknown`: the session drops them while routing, as the TypeScript SDK does. An error result followed by such a line and a failing exit still ends with `ResultError`, where the Python SDK raises the process error. `parse_message` still reads a `keep_alive` line as `Message::Unknown`.
 

@@ -724,12 +724,87 @@ fn serialize_extra<M: SerializeMap>(
 #[derive(Clone)]
 #[non_exhaustive]
 pub enum McpServers {
-    /// Server configurations keyed by server name.
+    /// Server configurations keyed by server name. How they reach the CLI
+    /// follows [`McpServersDelivery`].
     Map(IndexMap<String, McpServerConfig>),
-    /// An inline JSON configuration, passed to the CLI as is.
+    /// An inline JSON configuration, passed to the CLI as is with
+    /// `--mcp-config`, whatever the [`McpServersDelivery`].
     Json(String),
-    /// Path of a configuration file, passed to the CLI as is.
+    /// Path of a configuration file, passed to the CLI as is with
+    /// `--mcp-config`, whatever the [`McpServersDelivery`].
     Path(PathBuf),
+}
+
+/// How the servers of an [`McpServers::Map`] reach the CLI.
+///
+/// A server's configuration often holds secrets, in the `env` of a stdio
+/// server or the `headers` of a remote one, and the arguments of a process
+/// can be read by the other users of the machine. With
+/// [`Initialize`](Self::Initialize) the configurations travel over the
+/// CLI's standard input instead.
+///
+/// The in-process servers ([`McpServerConfig::Sdk`]) stay on
+/// `--mcp-config` with either value: they carry only their type and name.
+/// [`McpServers::Json`] and [`McpServers::Path`] are always passed with
+/// `--mcp-config`, as the caller wrote them.
+///
+/// The Python SDK has no such option and always uses the command line; the
+/// default follows the TypeScript SDK, which made `initialize` its default
+/// in 0.3.333 (`[wire.mcp-servers-over-initialize-*]` in
+/// `parity/differences.toml`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum McpServersDelivery {
+    /// Every server other than the in-process ones goes in the `mcpServers`
+    /// key of the initialize request, and the CLI is started with
+    /// `--await-initialize`, so it loads them from that request.
+    ///
+    /// Needs Claude Code 2.1.326 or newer. An older CLI fails the
+    /// connection with an [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported)
+    /// error that names [`Argv`](Self::Argv); one older than 2.1.261 exits
+    /// on `--await-initialize`, and its [`ErrorKind::Process`](crate::ErrorKind::Process)
+    /// error names [`Argv`](Self::Argv) too when a
+    /// [`stderr`](crate::ClaudeAgentOptions::stderr) callback captured the
+    /// CLI's `unknown option` line. When the
+    /// CLI answers that it did not apply the servers, the session proceeds
+    /// and a warning names them.
+    #[default]
+    Initialize,
+    /// Every server goes on the command line, in the value of
+    /// `--mcp-config`, as the Python SDK sends them.
+    Argv,
+}
+
+/// The servers of a map split by the way they reach the CLI.
+pub(crate) struct McpServersSplit<'a> {
+    /// The servers written into `--mcp-config`.
+    pub(crate) argv: IndexMap<&'a str, &'a McpServerConfig>,
+    /// The servers carried by the initialize request.
+    pub(crate) initialize: IndexMap<&'a str, &'a McpServerConfig>,
+}
+
+impl McpServers {
+    /// Splits the servers of a map between the command line and the
+    /// initialize request. A JSON text or a path is never split: both
+    /// sides are empty, and the caller passes it with `--mcp-config`.
+    pub(crate) fn split(&self, delivery: McpServersDelivery) -> McpServersSplit<'_> {
+        let mut split = McpServersSplit {
+            argv: IndexMap::new(),
+            initialize: IndexMap::new(),
+        };
+        let Self::Map(servers) = self else {
+            return split;
+        };
+        for (name, server) in servers {
+            let side = match (delivery, server) {
+                (McpServersDelivery::Initialize, McpServerConfig::Sdk(_))
+                | (McpServersDelivery::Argv, _) => &mut split.argv,
+                (McpServersDelivery::Initialize, _) => &mut split.initialize,
+            };
+            side.insert(name.as_str(), server);
+        }
+        split
+    }
 }
 
 /// Prints inline JSON as `<redacted>`, since it holds the environment and
