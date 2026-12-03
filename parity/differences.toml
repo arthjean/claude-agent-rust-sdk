@@ -166,6 +166,16 @@ category = "deliberate"
 reason = "`None` and a Python `repr` are artifacts of the interpreter, not text the CLI sent; the JSON text keeps what it sent readable."
 test = "crates/claude-agent-rust-sdk/tests/control_protocol.rs::error_responses_fail_the_request_with_the_text_of_the_cli"
 
+[behavior.keep-alive-keeps-error-result]
+summary = "A `keep_alive` line the CLI writes after an error result"
+python = "The line resets the last error result, as any message other than `session_state_changed` does, and the parser then skips it as an unknown type: an exit with a non-zero code that follows raises `ProcessError`."
+rust = "The session drops the line while routing, before the error-result bookkeeping, as the TypeScript SDK 0.3.334 does in `readMessages`: the line never reaches the application, and the failing exit that follows still ends with `ResultError` carrying the error result."
+ref = "src/claude_agent_sdk/_internal/query.py:538-546"
+anchor = 'and message.get("subtype") == "session_state_changed"'
+category = "deliberate"
+reason = "CLI 2.1.333 writes `keep_alive` every 30 seconds while it waits on background work with stdin closed. It is a liveness line, not a conversation event, so it must not turn the error the CLI reported into a bare exit code."
+test = "crates/claude-agent-rust-sdk/tests/query.rs::keep_alive_lines_are_dropped_and_leave_the_error_result_in_place"
+
 [behavior.flat-error-enum]
 summary = "An error caught by its parent class"
 python = "`ResultError` subclasses `ProcessError` and `CLINotFoundError` subclasses `CLIConnectionError`, so `except ProcessError` also catches a result error."

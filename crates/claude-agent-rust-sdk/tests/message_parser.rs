@@ -1447,6 +1447,12 @@ fn parse_unknown_message_type_is_kept_as_raw_json() {
 }
 
 #[test]
+fn a_keep_alive_line_parses_as_unknown_since_the_session_drops_it_while_routing() {
+    let data = json!({"type": "keep_alive"});
+    assert_eq!(parse_message(data.clone()).unwrap(), Message::Unknown(data));
+}
+
+#[test]
 fn known_message_types_still_parsed() {
     let message = assistant(json!({
         "type": "assistant",

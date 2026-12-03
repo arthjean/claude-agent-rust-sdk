@@ -5,6 +5,7 @@
 ### Changed
 
 - Upstream moved to Python SDK 0.2.189 and CLI 2.1.332.
+- The `keep_alive` lines CLI 2.1.333 and newer write every 30 seconds while they wait on background work with stdin closed no longer reach the application as `Message::Unknown`: the session drops them while routing, as the TypeScript SDK does. An error result followed by such a line and a failing exit still ends with `ResultError`, where the Python SDK raises the process error. `parse_message` still reads a `keep_alive` line as `Message::Unknown`.
 
 ### Fixed
 

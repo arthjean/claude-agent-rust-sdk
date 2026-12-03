@@ -599,6 +599,32 @@ async fn failing_exit_is_kept_when_the_last_result_is_not_the_cause() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn keep_alive_lines_are_dropped_and_leave_the_error_result_in_place() {
+    let failed = error_result(json!({"subtype": "error_max_turns", "errors": ["too many turns"]}));
+    for keep_alive in [
+        json!({"type": "keep_alive"}),
+        json!({"type": "keep_alive", "startup_mark": 1_234}),
+    ] {
+        let mut items = run_ending_with(
+            vec![failed.clone(), keep_alive.clone(), keep_alive.clone()],
+            exit(1),
+        )
+        .await;
+        assert_eq!(items.len(), 2, "{keep_alive}");
+        assert!(matches!(items[0], Ok(Message::Result(_))));
+        let last = items.pop().unwrap().unwrap_err();
+        assert_eq!(last.kind(), ErrorKind::ResultError, "{keep_alive}");
+    }
+
+    let other = json!({"type": "keep_alive_v2"});
+    let mut items = run_ending_with(vec![failed, other.clone()], exit(1)).await;
+    assert_eq!(items.len(), 3);
+    assert!(matches!(&items[1], Ok(Message::Unknown(raw)) if *raw == other));
+    let last = items.pop().unwrap().unwrap_err();
+    assert_eq!(last.kind(), ErrorKind::Process);
+}
+
+#[tokio::test(start_paused = true)]
 async fn pending_control_requests_fail_with_the_result_error() {
     let failed = error_result(json!({
         "subtype": "error_during_execution",

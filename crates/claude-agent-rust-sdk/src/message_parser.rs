@@ -11,7 +11,9 @@
 //! from upstream in four deliberate ways:
 //!
 //! - a message whose `type` is unknown becomes [`Message::Unknown`] with
-//!   its raw JSON instead of being skipped;
+//!   its raw JSON instead of being skipped. The CLI's `keep_alive` lines
+//!   never reach the parser: the session drops them while routing, so
+//!   [`parse_message`] still reads one as [`Message::Unknown`];
 //! - a content block whose `type` is unknown becomes
 //!   [`ContentBlock::Unknown`] with its raw JSON instead of being dropped.
 //!   In a user message only `text`, `tool_use`, and `tool_result` blocks

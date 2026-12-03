@@ -245,6 +245,103 @@ async fn error_result_then_failing_exit_ends_the_stream_with_a_result_error() {
     assert_eq!(cause.exit_code(), Some(1));
 }
 
+fn assistant_frame(text: &str) -> Value {
+    json!({
+        "type": "assistant",
+        "parent_tool_use_id": null,
+        "session_id": "s",
+        "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-5",
+            "content": [{"type": "text", "text": text}],
+        },
+    })
+}
+
+fn kinds(messages: &[Message]) -> Vec<&'static str> {
+    messages
+        .iter()
+        .map(|message| match message {
+            Message::System(system) if system.subtype() == "init" => "init",
+            Message::Assistant(_) => "assistant",
+            Message::Result(_) => "result",
+            Message::Unknown(_) => "unknown",
+            _ => "other",
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn keep_alive_lines_between_an_assistant_message_and_the_result_are_not_yielded() {
+    let fake = Fake::new(json!({
+        "auto_reply": true,
+        "steps": [
+            {"expect": {"type": "user"}},
+            {"emit": assistant_frame("working")},
+            {"emit": {"type": "keep_alive"}},
+            {"emit": {"type": "keep_alive", "startup_mark": 1}},
+            {"emit": result_frame("done", false, json!({}))},
+        ],
+    }));
+    let messages = collect(query("go", fake.build())).await;
+    assert_eq!(kinds(&messages), ["init", "assistant", "result"]);
+    assert_eq!(results(&messages), ["done"]);
+}
+
+#[tokio::test]
+async fn a_client_response_carries_no_keep_alive_line() {
+    let fake = Fake::new(json!({
+        "auto_reply": true,
+        "steps": [
+            {"expect": {"type": "user", "message": {"content": "first"}}},
+            {"emit": assistant_frame("working")},
+            {"emit": {"type": "keep_alive"}},
+            {"emit": result_frame("one", false, json!({}))},
+        ],
+    }));
+    let client = ClaudeSdkClient::new(fake.build());
+    client.connect().await.unwrap();
+    client.query("first").await.unwrap();
+    let messages = collect(client.receive_response()).await;
+    assert_eq!(kinds(&messages), ["init", "assistant", "result"]);
+    client.disconnect().await.unwrap();
+}
+
+#[tokio::test]
+async fn error_result_then_keep_alive_then_failing_exit_ends_with_the_result_error() {
+    let fake = Fake::new(json!({
+        "auto_reply": true,
+        "steps": [
+            {"expect": {"type": "user"}},
+            {"emit": result_frame(
+                "",
+                true,
+                json!({"subtype": "error_during_execution", "errors": ["background task failed"]}),
+            )},
+            {"emit": {"type": "keep_alive"}},
+            {"exit": 1},
+        ],
+    }));
+    let items: Vec<Result<Message, Error>> =
+        tokio::time::timeout(STEP_LIMIT, query("go", fake.build()).collect())
+            .await
+            .unwrap();
+
+    let (last, earlier) = items.split_last().unwrap();
+    let earlier: Vec<Message> = earlier.iter().cloned().map(Result::unwrap).collect();
+    assert_eq!(kinds(&earlier), ["init", "result"]);
+    let error = last.as_ref().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::ResultError);
+    assert_eq!(
+        error.to_string(),
+        "Claude Code returned an error result: background task failed (exit code: 1)"
+    );
+    assert_eq!(
+        error.result().and_then(|data| data.subtype()),
+        Some("error_during_execution")
+    );
+}
+
 #[tokio::test]
 async fn failing_exit_without_an_error_result_stays_a_process_error() {
     let fake = Fake::new(json!({

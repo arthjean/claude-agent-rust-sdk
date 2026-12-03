@@ -3,8 +3,11 @@
 //! One reader task routes every frame the CLI emits. Control traffic never
 //! reaches the application: responses complete the pending request with the
 //! same id, requests each start a handler task, cancel requests abort the
-//! matching handler, and transcript mirror frames go to the mirror. Every
-//! other frame is meant for the application.
+//! matching handler, and transcript mirror frames go to the mirror. The
+//! `keep_alive` lines the CLI writes every 30 seconds while it waits on
+//! background work with stdin closed (CLI 2.1.333 and newer) are dropped
+//! here, so they never reach the parser or the application. Every other
+//! frame is meant for the application.
 //!
 //! # Back-pressure
 //!
@@ -58,7 +61,13 @@
 //!   message as given and the CLI then writes an error tool result with
 //!   empty content, which the API refuses; ported from the upstream branch
 //!   `fix/empty-deny-message` (`5446296`), not yet on an upstream tag
-//!   (`[wire.blank-deny-message]`).
+//!   (`[wire.blank-deny-message]`);
+//! - a `keep_alive` line is dropped before the error-result bookkeeping, as
+//!   the TypeScript SDK drops it, so an error result followed by a
+//!   `keep_alive` line and a failing exit still ends with
+//!   [`ErrorKind::ResultError`](crate::ErrorKind::ResultError), where
+//!   upstream forgets the error result on that line and raises the process
+//!   error (`[behavior.keep-alive-keeps-error-result]`).
 //!
 //! Where it behaves as upstream, through other means:
 //!
@@ -638,6 +647,7 @@ fn route(
             shared.mirror(&frame);
             None
         }
+        Some("keep_alive") => None,
         Some("system") => {
             if shared.run.observe_system(&frame) {
                 return None;
