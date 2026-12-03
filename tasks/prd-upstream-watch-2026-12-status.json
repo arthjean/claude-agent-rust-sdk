@@ -33,10 +33,10 @@
     {
       "id": "EP-019",
       "title": "Keep what the new CLI sends",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "stories_total": 3,
-      "stories_done": 0
+      "stories_done": 3
     },
     {
       "id": "EP-020",
@@ -164,39 +164,39 @@
       "id": "US-085",
       "title": "Drop `keep_alive` lines without touching the error-result bookkeeping",
       "epic": "EP-019",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "size": "S",
       "blocked_by": [],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-02",
+      "completed_at": "2026-12-03",
+      "reviewed_at": "2026-12-03"
     },
     {
       "id": "US-086",
       "title": "Keep every field of a permission request",
       "epic": "EP-019",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "size": "M",
       "blocked_by": [],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-02",
+      "completed_at": "2026-12-03",
+      "reviewed_at": "2026-12-03"
     },
     {
       "id": "US-087",
       "title": "Type the `PreSkillShellCommand` hook",
       "epic": "EP-019",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "size": "M",
       "blocked_by": [
         "US-077"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-02",
+      "completed_at": "2026-12-03",
+      "reviewed_at": "2026-12-03"
     },
     {
       "id": "US-088",
