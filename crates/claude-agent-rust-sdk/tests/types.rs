@@ -14,10 +14,11 @@ use claude_agent_rust_sdk::{
     McpServerStatus, McpServerStatusConfig, McpStatusResponse, PermissionBehavior, PermissionMode,
     PermissionRequestHookSpecificOutput, PermissionResult, PermissionRuleValue, PermissionUpdate,
     PermissionUpdateDestination, PermissionUpdateKind, PostToolUseHookSpecificOutput,
-    PreModelSwitchHookSpecificOutput, PreToolUseHookSpecificOutput, ResultMessage,
-    SessionCronSummary, SessionStartHookSpecificOutput, SyncHookOutput, TextBlock, ThinkingBlock,
-    ToolPermissionContext, ToolResultBlock, ToolResultContent, ToolUseBlock, UserMessage,
-    UserPromptSubmitHookSpecificOutput, WorktreeCreateHookSpecificOutput,
+    PreModelSwitchHookSpecificOutput, PreSkillShellCommandHookInput,
+    PreSkillShellCommandHookSpecificOutput, PreToolUseHookSpecificOutput, ResultMessage,
+    SessionCronSummary, SessionStartHookSpecificOutput, SkillInvoker, SyncHookOutput, TextBlock,
+    ThinkingBlock, ToolPermissionContext, ToolResultBlock, ToolResultContent, ToolUseBlock,
+    UserMessage, UserPromptSubmitHookSpecificOutput, WorktreeCreateHookSpecificOutput,
 };
 use serde_json::{Map, Value, json};
 
@@ -121,7 +122,7 @@ fn a_wire_enum_value_equals_another_exactly_when_their_spellings_do() {
 }
 
 #[test]
-fn hook_event_has_the_ten_values() {
+fn hook_event_has_the_eleven_values() {
     assert_eq!(
         HookEvent::KNOWN,
         [
@@ -135,6 +136,7 @@ fn hook_event_has_the_ten_values() {
             "Notification",
             "SubagentStart",
             "PermissionRequest",
+            "PreSkillShellCommand",
         ]
     );
     let events = [
@@ -597,6 +599,16 @@ fn every_hook_input_variant_carries_the_subagent_context() {
             "PermissionRequest",
             json!({"tool_name": "Bash", "tool_input": {}}),
         ),
+        (
+            "PreSkillShellCommand",
+            json!({
+                "tool_name": "Bash",
+                "tool_input": {"command": "ls"},
+                "tool_use_id": "t",
+                "command_name": "deploy",
+                "invoked_by": "user",
+            }),
+        ),
     ];
     assert_eq!(cases.len(), HookEvent::KNOWN.len());
     for (event, extra) in cases {
@@ -754,6 +766,117 @@ fn a_hook_input_that_does_not_match_its_event_is_unknown_and_logged() {
             .any(|message| message.contains("does not match the type of its event")),
         "{:?}",
         warnings.all()
+    );
+}
+
+#[test]
+fn pre_skill_shell_command_hook_input_reads_every_field() {
+    assert_eq!(
+        HookEvent::from("PreSkillShellCommand"),
+        HookEvent::PreSkillShellCommand
+    );
+    assert_eq!(
+        serde_json::to_value(HookEvent::PreSkillShellCommand).unwrap(),
+        json!("PreSkillShellCommand")
+    );
+
+    let wire = base_hook_input(
+        "PreSkillShellCommand",
+        json!({
+            "tool_name": "PowerShell",
+            "tool_input": {"command": "Get-ChildItem"},
+            "tool_use_id": "skill-shell-1",
+            "command_name": "deploy",
+            "command_source": "projectSettings",
+            "invoked_by": "claude",
+        }),
+    );
+    let input = HookInput::from_wire(wire.clone());
+    assert_eq!(input.tool_name(), Some("PowerShell"));
+    assert_eq!(
+        input.tool_input(),
+        Some(&json!({"command": "Get-ChildItem"}))
+    );
+    assert_eq!(input.to_wire(), wire);
+    let HookInput::PreSkillShellCommand(typed) = input else {
+        panic!("expected a PreSkillShellCommand input");
+    };
+    let mut expected = PreSkillShellCommandHookInput::new(
+        typed.base.clone(),
+        "PowerShell",
+        json!({"command": "Get-ChildItem"}),
+        "skill-shell-1",
+        "deploy",
+        SkillInvoker::Claude,
+    );
+    expected.command_source = Some("projectSettings".to_owned());
+    assert_eq!(typed, expected);
+
+    for (wire_value, invoker) in [
+        ("user", SkillInvoker::User),
+        ("claude", SkillInvoker::Claude),
+        ("other", SkillInvoker::Other),
+        ("cron", SkillInvoker::from("cron")),
+    ] {
+        let read: SkillInvoker = serde_json::from_value(json!(wire_value)).unwrap();
+        assert_eq!(read, invoker);
+        assert_eq!(serde_json::to_value(&read).unwrap(), json!(wire_value));
+    }
+    assert!(matches!(
+        SkillInvoker::from("cron"),
+        SkillInvoker::Unknown(_)
+    ));
+}
+
+#[test]
+fn a_pre_skill_shell_command_input_without_its_command_name_is_unknown_and_logged() {
+    let (warnings, _guard) = common::capture::Warnings::install_at(tracing::Level::WARN);
+    let wire = base_hook_input(
+        "PreSkillShellCommand",
+        json!({
+            "tool_name": "Bash",
+            "tool_input": {"command": "rm -rf build"},
+            "tool_use_id": "skill-shell-2",
+            "invoked_by": "user",
+        }),
+    );
+    let input = HookInput::from_wire(wire.clone());
+    assert_eq!(input, HookInput::Unknown(wire));
+    assert_eq!(input.tool_name(), Some("Bash"));
+    assert!(
+        warnings
+            .all()
+            .iter()
+            .any(|message| message.contains("does not match the type of its event")),
+        "{:?}",
+        warnings.all()
+    );
+}
+
+#[test]
+fn pre_skill_shell_command_output_uses_the_wire_names() {
+    let output: HookSpecificOutput = PreSkillShellCommandHookSpecificOutput::default()
+        .permission_decision(HookPermissionDecision::Deny)
+        .permission_decision_reason("no deploys on Friday")
+        .into();
+    let wire = json!({
+        "hookEventName": "PreSkillShellCommand",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "no deploys on Friday",
+    });
+    assert_eq!(serde_json::to_value(&output).unwrap(), wire);
+    assert_eq!(
+        serde_json::from_value::<HookSpecificOutput>(wire).unwrap(),
+        output
+    );
+    assert_eq!(output.hook_event_name(), "PreSkillShellCommand");
+
+    let blocked: HookSpecificOutput = PreSkillShellCommandHookSpecificOutput::default()
+        .updated_input(json!({"command": "ls"}))
+        .into();
+    assert_eq!(
+        serde_json::to_value(&blocked).unwrap(),
+        json!({"hookEventName": "PreSkillShellCommand", "updatedInput": {"command": "ls"}})
     );
 }
 
@@ -1110,7 +1233,7 @@ fn sync_hook_output_passes_extra_keys_through() {
 }
 
 #[test]
-fn hook_specific_output_has_the_21_typed_variants() {
+fn hook_specific_output_has_the_22_typed_variants() {
     assert_eq!(
         HookSpecificOutput::EVENT_NAMES,
         [
@@ -1135,12 +1258,13 @@ fn hook_specific_output_has_the_21_typed_variants() {
             "FileChanged",
             "WorktreeCreate",
             "MessageDisplay",
+            "PreSkillShellCommand",
         ]
     );
     let mut distinct = HookSpecificOutput::EVENT_NAMES.to_vec();
     distinct.sort_unstable();
     distinct.dedup();
-    assert_eq!(distinct.len(), 21);
+    assert_eq!(distinct.len(), 22);
 }
 
 #[test]

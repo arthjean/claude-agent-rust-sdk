@@ -5,6 +5,7 @@
 ### Added
 
 - `ToolPermissionContext::extra` holds every key of a `can_use_tool` request the context does not type, with its JSON value, and the value of a typed key of another JSON type, so a permission callback can read `protected_file`, `hook_asked`, and the other keys CLI 2.1.333 and 2.1.334 added. The Python SDK drops them.
+- `HookEvent::PreSkillShellCommand`, with `HookInput::PreSkillShellCommand` (`PreSkillShellCommandHookInput`, whose `invoked_by` is a `SkillInvoker`) and `HookSpecificOutput::PreSkillShellCommand` (`PreSkillShellCommandHookSpecificOutput`), for the hook CLI 2.1.332 and newer run before a shell command written in a skill or command. `HookInput::tool_name()` and `tool_input()` read its shell tool. A `deny`, `ask`, or `defer` decision blocks the command, and so does any `updated_input`. The Python SDK has no such event.
 
 ### Changed
 

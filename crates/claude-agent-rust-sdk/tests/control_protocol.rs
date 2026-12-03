@@ -10,9 +10,10 @@ use std::time::Duration;
 use claude_agent_rust_sdk::ErrorKind;
 use claude_agent_rust_sdk::{
     AgentDefinition, AsyncHookOutput, ClaudeAgentOptions, ClaudeSdkClient, Error, HookCallback,
-    HookEvent, HookFailureMode, HookInput, HookMatcher, HookOutput, Message, PermissionResult,
-    PermissionRuleValue, PermissionUpdate, PermissionUpdateDestination, PermissionUpdateKind,
-    Skills, SyncHookOutput, SystemPrompt, SystemPromptCustom, SystemPromptFile, SystemPromptPreset,
+    HookEvent, HookFailureMode, HookInput, HookMatcher, HookOutput, HookPermissionDecision,
+    Message, PermissionResult, PermissionRuleValue, PermissionUpdate, PermissionUpdateDestination,
+    PermissionUpdateKind, PreSkillShellCommandHookSpecificOutput, SkillInvoker, Skills,
+    SyncHookOutput, SystemPrompt, SystemPromptCustom, SystemPromptFile, SystemPromptPreset,
     ToolPermissionContext, query_with_transport,
 };
 use futures_util::StreamExt;
@@ -1623,6 +1624,94 @@ async fn hooks_under_notification_subagent_start_and_permission_request_are_regi
             1
         );
     }
+    client.disconnect().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn pre_skill_shell_command_hook_is_registered_and_answers_with_its_output() {
+    let seen = Recorder::<HookInput>::new();
+    let guard = {
+        let seen = seen.clone();
+        HookCallback::new(move |input: HookInput, _tool_use_id, _context| {
+            seen.push(input);
+            async {
+                Ok(SyncHookOutput::default()
+                    .hook_specific_output(
+                        PreSkillShellCommandHookSpecificOutput::default()
+                            .permission_decision(HookPermissionDecision::Deny)
+                            .permission_decision_reason("no deploys on Friday"),
+                    )
+                    .into())
+            }
+        })
+    };
+    let options = ClaudeAgentOptions::builder()
+        .hook(
+            HookEvent::PreSkillShellCommand,
+            HookMatcher::new().matcher("Bash").hook(guard),
+        )
+        .build()
+        .unwrap();
+    let transport = cli();
+    let client = connected(&transport, options).await;
+
+    let hooks = initialize_request(&transport)["hooks"].clone();
+    assert_eq!(
+        hooks,
+        json!({"PreSkillShellCommand": [{"matcher": "Bash", "hookCallbackIds": ["hook_0"]}]})
+    );
+
+    let wire_input = json!({
+        "hook_event_name": "PreSkillShellCommand",
+        "session_id": "test",
+        "transcript_path": "/tmp/transcript.jsonl",
+        "cwd": "/work",
+        "tool_name": "Bash",
+        "tool_input": {"command": "./deploy.sh prod"},
+        "tool_use_id": "skill-shell-1",
+        "command_name": "deploy",
+        "command_source": "projectSettings",
+        "invoked_by": "user",
+    });
+    transport.push_frame(json!({
+        "type": "control_request",
+        "request_id": "skill-1",
+        "request": {
+            "subtype": "hook_callback",
+            "callback_id": "hook_0",
+            "input": wire_input,
+            "tool_use_id": "skill-shell-1",
+        },
+    }));
+    settle().await;
+
+    let seen = seen.all();
+    assert_eq!(seen.len(), 1);
+    let HookInput::PreSkillShellCommand(input) = &seen[0] else {
+        panic!("expected a PreSkillShellCommand input, got {:?}", seen[0]);
+    };
+    assert_eq!(input.tool_name, "Bash");
+    assert_eq!(input.tool_input["command"], "./deploy.sh prod");
+    assert_eq!(input.tool_use_id, "skill-shell-1");
+    assert_eq!(input.command_name, "deploy");
+    assert_eq!(input.command_source.as_deref(), Some("projectSettings"));
+    assert_eq!(input.invoked_by, SkillInvoker::User);
+    assert_eq!(seen[0].to_wire(), wire_input);
+
+    assert_eq!(
+        response_to(&transport, "skill-1").unwrap(),
+        json!({
+            "subtype": "success",
+            "request_id": "skill-1",
+            "response": {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreSkillShellCommand",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": "no deploys on Friday",
+                },
+            },
+        })
+    );
     client.disconnect().await.unwrap();
 }
 

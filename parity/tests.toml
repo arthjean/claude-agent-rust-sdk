@@ -1214,7 +1214,7 @@ upstream-repository = "Checks files of the upstream repository itself."
 "TestHookSpecificOutputTypes::test_session_start_output_fields" = { rust = "crates/claude-agent-rust-sdk/tests/types.rs::hook_specific_output_builders_produce_the_wire_names" }
 "TestHookSpecificOutputTypes::test_output_key_sets_match_typescript" = { rust = "crates/claude-agent-rust-sdk/tests/types.rs::hook_specific_output_key_sets_match_upstream" }
 "TestHookSpecificOutputTypes::test_output_literals" = { rust = "crates/claude-agent-rust-sdk/tests/types.rs::output_literals_match_upstream" }
-"TestHookSpecificOutputTypes::test_hook_specific_output_members_have_distinct_event_names" = { rust = "crates/claude-agent-rust-sdk/tests/types.rs::hook_specific_output_has_the_21_typed_variants" }
+"TestHookSpecificOutputTypes::test_hook_specific_output_members_have_distinct_event_names" = { rust = "crates/claude-agent-rust-sdk/tests/types.rs::hook_specific_output_has_the_22_typed_variants" }
 "TestHookSpecificOutputTypes::test_every_hook_specific_output_is_exported" = { excluded = "export-surface", note = "Each member of the union has its own row in parity/surface.toml." }
 "TestHookInputFieldParity::test_base_hook_input_prompt_id_and_effort" = { rust = "crates/claude-agent-rust-sdk/tests/types.rs::base_hook_input_prompt_id_and_effort" }
 "TestHookInputFieldParity::test_base_hook_input_new_fields_are_optional" = { rust = "crates/claude-agent-rust-sdk/tests/types.rs::base_hook_input_prompt_id_and_effort" }

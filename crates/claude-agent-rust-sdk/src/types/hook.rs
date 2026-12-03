@@ -39,6 +39,9 @@ wire_enum! {
         SubagentStart => "SubagentStart",
         /// When a tool call needs a permission decision.
         PermissionRequest => "PermissionRequest",
+        /// Before a shell command written in a skill or command runs. Needs
+        /// CLI 2.1.332 or newer; the upstream Python SDK does not list it.
+        PreSkillShellCommand => "PreSkillShellCommand",
     }
 }
 
@@ -383,6 +386,46 @@ pub struct PermissionRequestHookInput {
     pub permission_suggestions: Option<Vec<Value>>,
 }
 
+wire_enum! {
+    /// Who started the load of the skill or command whose shell command a
+    /// `PreSkillShellCommand` hook guards.
+    pub enum SkillInvoker {
+        /// The user typed it, or an SDK host sent it.
+        User => "user",
+        /// The `Skill` tool, or a turn Claude scheduled.
+        Claude => "claude",
+        /// Anything else, such as a subagent's preload or a channel
+        /// message, or not known.
+        Other => "other",
+    }
+}
+
+/// Input of a `PreSkillShellCommand` hook, which fires before a shell
+/// command written in a skill or command runs. Needs CLI 2.1.332 or newer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct PreSkillShellCommandHookInput {
+    /// Shared fields.
+    #[serde(flatten)]
+    pub base: HookInputBase,
+    /// The shell tool that runs the command: `Bash` or `PowerShell`.
+    pub tool_name: String,
+    /// Input of the shell tool: an object whose `command` is the command as
+    /// it would run, with its arguments filled in.
+    pub tool_input: Value,
+    /// Identifier of this command; it names no tool call of the transcript.
+    /// Empty when the CLI sends none.
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub tool_use_id: String,
+    /// The skill or command whose text holds the shell command.
+    pub command_name: String,
+    /// Where the skill or command comes from, when the CLI says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_source: Option<String>,
+    /// Who started the load of the skill or command.
+    pub invoked_by: SkillInvoker,
+}
+
 /// Input handed to a hook callback, selected by `hook_event_name`.
 ///
 /// An event unknown to this version of the crate, or a payload that does not
@@ -414,6 +457,8 @@ pub enum HookInput {
     SubagentStart(SubagentStartHookInput),
     /// `PermissionRequest` event.
     PermissionRequest(PermissionRequestHookInput),
+    /// `PreSkillShellCommand` event.
+    PreSkillShellCommand(PreSkillShellCommandHookInput),
     /// An event or shape unknown to this version of the crate.
     Unknown(Value),
 }
@@ -501,12 +546,14 @@ hook_input_variants! {
     Notification(NotificationHookInput) => "Notification",
     SubagentStart(SubagentStartHookInput) => "SubagentStart",
     PermissionRequest(PermissionRequestHookInput) => "PermissionRequest",
+    PreSkillShellCommand(PreSkillShellCommandHookInput) => "PreSkillShellCommand",
 }
 
 impl HookInput {
     /// Name of the tool the hook is about, for the events that carry one
     /// (`PreToolUse`, `PostToolUse`, `PostToolUseFailure`,
-    /// `PermissionRequest`), read from the raw JSON of an
+    /// `PermissionRequest`, `PreSkillShellCommand`), read from the raw JSON
+    /// of an
     /// [`Unknown`](Self::Unknown) input too.
     ///
     /// A hook that guards tool calls should read the tool through this
@@ -519,6 +566,7 @@ impl HookInput {
             Self::PostToolUse(input) => Some(&input.tool_name),
             Self::PostToolUseFailure(input) => Some(&input.tool_name),
             Self::PermissionRequest(input) => Some(&input.tool_name),
+            Self::PreSkillShellCommand(input) => Some(&input.tool_name),
             Self::Unknown(wire) => wire.get("tool_name").and_then(Value::as_str),
             _ => None,
         }
@@ -534,6 +582,7 @@ impl HookInput {
             Self::PostToolUse(input) => Some(&input.tool_input),
             Self::PostToolUseFailure(input) => Some(&input.tool_input),
             Self::PermissionRequest(input) => Some(&input.tool_input),
+            Self::PreSkillShellCommand(input) => Some(&input.tool_input),
             Self::Unknown(wire) => wire.get("tool_input"),
             _ => None,
         }
@@ -562,7 +611,8 @@ impl<'de> Deserialize<'de> for HookInput {
 }
 
 wire_enum! {
-    /// Permission decision returned by a `PreToolUse` hook.
+    /// Permission decision returned by a `PreToolUse` or a
+    /// `PreSkillShellCommand` hook.
     pub enum HookPermissionDecision {
         /// Allow the call.
         Allow => "allow",
@@ -617,6 +667,42 @@ impl PreToolUseHookSpecificOutput {
         opt permission_decision_reason: String;
         opt updated_input: Value;
         opt additional_context: String;
+    }
+}
+
+/// Hook-specific output for `PreSkillShellCommand` events. Needs CLI
+/// 2.1.332 or newer.
+///
+/// Only a refusal is honored: `allow` adds nothing (the command runs unless
+/// a hook refuses it), while `ask` and `defer` block the command as `deny`
+/// does. The CLI never applies `updated_input`: any value keeps the command
+/// from running.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct PreSkillShellCommandHookSpecificOutput {
+    /// Permission decision for the command; `deny`, `ask`, and `defer` all
+    /// block it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_decision: Option<HookPermissionDecision>,
+    /// Reason for the decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_decision_reason: Option<String>,
+    /// Never applied: any value blocks the command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_input: Option<Value>,
+    /// Keys this version of the crate does not model, sent to the CLI as
+    /// they are, so a key a newer CLI reads can be set before the crate
+    /// knows it.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl PreSkillShellCommandHookSpecificOutput {
+    setters! {
+        opt permission_decision: HookPermissionDecision;
+        opt permission_decision_reason: String;
+        opt updated_input: Value;
     }
 }
 
@@ -1026,7 +1112,8 @@ macro_rules! hook_specific_outputs {
         }
 
         impl HookSpecificOutput {
-            /// Event names that have a typed output, in upstream order.
+            /// Event names that have a typed output, in upstream order, then
+            /// `PreSkillShellCommand`, which upstream does not type.
             pub const EVENT_NAMES: &'static [&'static str] = &[$(stringify!($variant)),+];
 
             /// Name of the event this output belongs to; for an
@@ -1107,6 +1194,7 @@ hook_specific_outputs! {
     FileChanged(FileChangedHookSpecificOutput),
     WorktreeCreate(WorktreeCreateHookSpecificOutput),
     MessageDisplay(MessageDisplayHookSpecificOutput),
+    PreSkillShellCommand(PreSkillShellCommandHookSpecificOutput),
 }
 
 extra_field! {
@@ -1131,6 +1219,7 @@ extra_field! {
     FileChangedHookSpecificOutput,
     WorktreeCreateHookSpecificOutput,
     MessageDisplayHookSpecificOutput,
+    PreSkillShellCommandHookSpecificOutput,
     AsyncHookOutput,
     SyncHookOutput,
 }
@@ -1622,6 +1711,30 @@ impl PermissionRequestHookInput {
             tool_name: tool_name.into(),
             tool_input,
             permission_suggestions: None,
+        }
+    }
+}
+
+impl PreSkillShellCommandHookInput {
+    /// Creates the input of a `PreSkillShellCommand` hook, with no command
+    /// source.
+    #[must_use]
+    pub fn new(
+        base: HookInputBase,
+        tool_name: impl Into<String>,
+        tool_input: Value,
+        tool_use_id: impl Into<String>,
+        command_name: impl Into<String>,
+        invoked_by: SkillInvoker,
+    ) -> Self {
+        Self {
+            base,
+            tool_name: tool_name.into(),
+            tool_input,
+            tool_use_id: tool_use_id.into(),
+            command_name: command_name.into(),
+            command_source: None,
+            invoked_by,
         }
     }
 }
