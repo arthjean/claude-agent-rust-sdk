@@ -41,10 +41,10 @@
     {
       "id": "EP-020",
       "title": "MCP server secrets off the command line",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "stories_total": 4,
-      "stories_done": 0
+      "stories_done": 4
     }
   ],
   "stories": [
@@ -202,57 +202,57 @@
       "id": "US-088",
       "title": "Validate assumption: the pinned CLI reads MCP servers from the initialize request",
       "epic": "EP-020",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "size": "M",
       "blocked_by": [
         "US-077"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-03",
+      "completed_at": "2026-12-03",
+      "reviewed_at": "2026-12-03"
     },
     {
       "id": "US-089",
       "title": "Deliver MCP servers in the initialize request by default",
       "epic": "EP-020",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "size": "L",
       "blocked_by": [
         "US-088"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-03",
+      "completed_at": "2026-12-03",
+      "reviewed_at": "2026-12-03"
     },
     {
       "id": "US-090",
       "title": "Refuse a CLI too old for initialize delivery",
       "epic": "EP-020",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "size": "M",
       "blocked_by": [
         "US-089"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-03",
+      "completed_at": "2026-12-03",
+      "reviewed_at": "2026-12-03"
     },
     {
       "id": "US-091",
       "title": "Prove the delivery against the real CLI and record the difference",
       "epic": "EP-020",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "size": "M",
       "blocked_by": [
         "US-089"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-03",
+      "completed_at": "2026-12-03",
+      "reviewed_at": "2026-12-03"
     }
   ]
 }
