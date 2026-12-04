@@ -1,6 +1,7 @@
 {
   "name": "mcp-servers-as-path",
   "description": "MCP servers given as the path of a configuration file.",
+  "typescript_unsupported": "TypeScript mcpServers takes only an object, not the path of a configuration file.",
   "scenario": "one-shot",
   "options": {
     "mcp_servers": "${WORK}/mcp.json"

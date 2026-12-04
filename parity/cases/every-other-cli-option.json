@@ -83,7 +83,6 @@
         "path": "${WORK}/plugins/two"
       }
     ],
-    "max_buffer_size": 2097152,
     "load_timeout_ms": 30000,
     "stderr": true
   },

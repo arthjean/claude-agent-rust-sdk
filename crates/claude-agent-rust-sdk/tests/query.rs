@@ -702,6 +702,22 @@ async fn message_that_does_not_parse_ends_the_stream_with_an_error() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_transport_whose_connect_fails_is_closed_exactly_once() {
+    let transport = cli();
+    transport.fail_connect("The service is unreachable");
+    let items = drain(query_with_transport(
+        "Hello",
+        ClaudeAgentOptions::default(),
+        transport.clone(),
+    ))
+    .await;
+    assert_eq!(items.len(), 1);
+    assert!(matches!(&items[0], Err(error) if error.is_cli_connection()));
+    settle().await;
+    assert_eq!(transport.close_count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn failures_before_the_first_message_are_the_only_item() {
     let unreachable = cli();
     unreachable.fail_connect("The service is unreachable");

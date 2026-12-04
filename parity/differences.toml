@@ -27,6 +27,7 @@ case = "*"
 location = "env CLAUDE_CODE_ENTRYPOINT"
 python = '"sdk-py"'
 rust = '"sdk-rs"'
+typescript = '"sdk-ts"'
 category = "deliberate"
 reason = "Each SDK names itself to the CLI (subprocess_cli.py:767 sets sdk-py), and sending sdk-py would report Rust sessions as Python ones. CLI 2.1.334 does not know sdk-rs: it treats the session as no SDK, so the model sees the extra claude-code-guide agent, API requests carry the client platform of the interactive CLI, and telemetry counts another client (docs/validation/entrypoint-label.md, measured on 2.1.329). Two later switches also leave sdk-rs out while including sdk-py: the per-model client settings (from 2.1.331) and the 400,000-token auto-compact default (from 2.1.334); a caller gets that window back with CLAUDE_CODE_AUTO_COMPACT_WINDOW or the autoCompactWindow setting (docs/validation/entrypoint-switches-2.1.334.md). Only the CLI can close this; until then every Rust session differs from a Python one there."
 
@@ -35,6 +36,7 @@ case = "*"
 location = "env CLAUDE_AGENT_SDK_VERSION"
 python = '"{upstream_version}"'
 rust = '"{crate_version}"'
+typescript = '"{typescript_version}"'
 category = "deliberate"
 reason = "Each SDK sends its own package version (subprocess_cli.py:769 sends __version__). The numbers overlap (both SDKs are at 0.2.x), but CLI 2.1.329 never reads the version alone: it writes `agent-sdk/<version>` into the User-Agent right after the entrypoint, so a request reads `sdk-rs, agent-sdk/0.2.0` against `sdk-py, agent-sdk/0.2.186`, and only tests whether the variable is set elsewhere. A prefixed version would break any reader that parses it as semver, for no gain."
 
@@ -58,6 +60,7 @@ reason = "Rust types the budget as `f64`, so a whole-dollar amount is written as
 case = "every-cli-option"
 location = "arg --mcp-config /mcpServers/local/type"
 python = '"stdio"'
+typescript = '"stdio"'
 category = "deliberate"
 reason = "Python passes the server dictionary as the caller wrote it; the typed Rust config never writes the type of a stdio server, which the CLI reads as stdio when missing. Documented in the module docs of src/types/config.rs."
 
@@ -65,6 +68,7 @@ reason = "Python passes the server dictionary as the caller wrote it; the typed 
 case = "mcp-servers-over-initialize"
 location = "arg --await-initialize"
 rust = 'true'
+typescript = 'true'
 category = "deliberate"
 reason = "The flag makes the CLI wait for the initialize request before it loads its MCP servers, so it reads those the request carries. The Rust default (McpServersDelivery::Initialize) follows the TypeScript SDK, which made the initialize request its default delivery in 0.3.333: the arguments of a process can be read by the other users of the machine, and a server's env or headers often hold secrets. Python always passes every server on the command line (subprocess_cli.py:616-641). In-process servers, a JSON text, and a path stay on --mcp-config; McpServersDelivery::Argv restores the Python command line. Needs CLI 2.1.326 or newer (docs/validation/mcp-servers-over-initialize.md)."
 
@@ -79,6 +83,7 @@ reason = "With no in-process server, nothing is left for --mcp-config, so the se
 case = "mcp-servers-over-initialize"
 location = "frame control_request:initialize /request/mcpServers"
 rust = '{"local":{"command":"node","args":["server.js"],"env":{"TOKEN":"secret-env-value"}},"remote":{"type":"http","url":"https://example.invalid/mcp","headers":{"Authorization":"Bearer secret-header-value"}}}'
+typescript = '{"local":{"type":"stdio","command":"node","args":["server.js"],"env":{"TOKEN":"secret-env-value"}},"remote":{"type":"http","url":"https://example.invalid/mcp","headers":{"Authorization":"Bearer secret-header-value"}}}'
 category = "deliberate"
 reason = "The servers travel over stdin, each written as --mcp-config would write it (so a stdio server has no type key, as [wire.stdio-server-type-key] records). The Rust default (McpServersDelivery::Initialize) follows the TypeScript SDK, which made the initialize request its default delivery in 0.3.333: the arguments of a process can be read by the other users of the machine, and a server's env or headers often hold secrets. Python always passes every server on the command line (subprocess_cli.py:616-641). In-process servers, a JSON text, and a path stay on --mcp-config; McpServersDelivery::Argv restores the Python command line. Needs CLI 2.1.326 or newer (docs/validation/mcp-servers-over-initialize.md)."
 
@@ -87,6 +92,7 @@ case = "mcp-tools-call"
 location = "frame control_response:mcp-4 /response/response/mcp_response/result/content/0/text"
 python = '''"Input validation error: 'b' is a required property"'''
 rust = '''"Input validation error: \"b\" is a required property"'''
+typescript = '"MCP error -32602: Input validation error: Invalid arguments for tool add: [\n  {\n    \"expected\": \"number\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"b\"\n    ],\n    \"message\": \"Invalid input: expected number, received undefined\"\n  }\n]"'
 category = "deliberate"
 reason = "Both SDKs return the validator's message after the same prefix (__init__.py:630-632); Python's jsonschema quotes the property name with Python repr, the Rust jsonschema crate with JSON quotes. Message wording is not matched (a non-goal of tasks/prd-parity-hardening.md)."
 
@@ -95,6 +101,7 @@ case = "hook-callback"
 location = "frame control_response:hook-1 /response/response (key order)"
 python = '["decision","reason","systemMessage","hookSpecificOutput"]'
 rust = '["decision","systemMessage","reason","hookSpecificOutput"]'
+typescript = '["decision","reason","systemMessage","hookSpecificOutput"]'
 category = "deliberate"
 reason = "Python sends the dict the callback built, in the order it wrote the keys (query.py:704-709); the typed Rust SyncHookOutput writes its fields in the order upstream SyncHookJSONOutput declares them (types.py:815-852). The CLI reads the object by key."
 
@@ -103,6 +110,7 @@ case = "hook-callback"
 location = "frame control_response:hook-2 /response/response (key order)"
 python = '["continue","stopReason","suppressOutput"]'
 rust = '["continue","suppressOutput","stopReason"]'
+typescript = '["continue","stopReason","suppressOutput"]'
 category = "deliberate"
 reason = "Same cause as hook-output-key-order: field declaration order of SyncHookJSONOutput on the Rust side, the callback's own order on the Python side."
 
@@ -111,13 +119,16 @@ case = "permission-deny-blank-message"
 location = "frame control_response:perm-1 /response/response/message"
 python = '""'
 rust = '"Permission to use Bash has been denied."'
-category = "deliberate"
-reason = "Ported from the upstream branch origin/fix/empty-deny-message@5446296, not yet on an upstream tag: a deny whose message is empty or blank (str.isspace, so U+001C to U+001F count) is sent as the sentence the CLI writes for its own denials. Python main sends the message as given (query.py:686-689), and the CLI then puts it in an error tool result with empty content, which the API refuses. Remove this entry when upstream-sync brings the same rule."
+typescript = '""'
+category = "rust-floor"
+reason = "Clause R0(c) keeps this guard: a blank deny message would reach the CLI, which puts it in an error tool result with empty content that the API refuses. Ported from the upstream branch origin/fix/empty-deny-message@5446296, not yet on an upstream tag: a deny whose message is empty or blank (str.isspace, so U+001C to U+001F count) is sent as the sentence the CLI writes for its own denials. Python main sends the message as given (query.py:686-689), and the CLI then puts it in an error tool result with empty content, which the API refuses. Remove this entry when upstream-sync brings the same rule."
+rows = ["CT45", "TY47"]
 
 [wire.sandbox-merge-keeps-settings-keys]
 case = "sandbox-merges-settings-block"
 location = "arg --settings /sandbox/allowUnsandboxedCommands"
 rust = 'false'
+typescript = 'false'
 category = "deliberate"
 reason = "Rust merges the sandbox option into the settings' sandbox block key by key, so a key the option leaves unset keeps the settings' value; Python main replaces the whole block with the option (subprocess_cli.py:473), dropping restrictions such as allowUnsandboxedCommands: false. Ported from the upstream branch origin/fix/merge-sandbox-settings@2d18c32, not yet on an upstream tag; remove this entry when upstream-sync brings the same rule."
 
@@ -126,6 +137,7 @@ case = "sandbox-merges-settings-block"
 location = "arg --settings /sandbox/filesystem/denyRead"
 python = '["/private"]'
 rust = '["/secret","/private"]'
+typescript = '["/secret","/private"]'
 category = "deliberate"
 reason = "The deny lists (filesystem.denyRead and denyWrite, network.deniedDomains, credentials.files and envVars) gain the option's items after the settings' items, with repeated strings dropped, so the option cannot lift a denial the settings wrote; Python main keeps only the option's list. Ported from the upstream branch origin/fix/merge-sandbox-settings@2d18c32, not yet on an upstream tag; remove this entry when upstream-sync brings the same rule."
 
@@ -134,6 +146,7 @@ case = "sandbox-merges-settings-block"
 location = "arg --settings /sandbox/network (key order)"
 python = '["allowedDomains","deniedDomains"]'
 rust = '["deniedDomains","allowedDomains"]'
+typescript = '["deniedDomains","allowedDomains"]'
 category = "deliberate"
 reason = "A merged object keeps the settings' keys in place and appends the keys only the option sets, as the branch's dict update does; Python main writes the option's object alone, in the option's order. The CLI reads the object by key. Ported from the upstream branch origin/fix/merge-sandbox-settings@2d18c32, not yet on an upstream tag; remove this entry when upstream-sync brings the same rule."
 
@@ -141,6 +154,7 @@ reason = "A merged object keeps the settings' keys in place and appends the keys
 case = "sandbox-with-extra-args-settings"
 location = "arg --settings /model"
 rust = '"m"'
+typescript = '"m"'
 category = "deliberate"
 reason = "With a sandbox option and no settings option, Rust merges into the settings entry of extra_args and sends one --settings holding both; Python main builds --settings from the sandbox alone, so the first flag lacks the extra_args keys. Ported from the upstream branch origin/fix/merge-sandbox-settings@2d18c32, not yet on an upstream tag; remove this entry when upstream-sync brings the same rule."
 
@@ -148,6 +162,7 @@ reason = "With a sandbox option and no settings option, Rust merges into the set
 case = "sandbox-with-extra-args-settings"
 location = "arg --settings /sandbox/allowUnsandboxedCommands"
 rust = 'false'
+typescript = 'false'
 category = "deliberate"
 reason = "Same cause as sandbox-extra-args-settings-merged: the sandbox block of the extra_args settings is the base of the merge. Ported from the upstream branch origin/fix/merge-sandbox-settings@2d18c32, not yet on an upstream tag; remove this entry when upstream-sync brings the same rule."
 
@@ -162,6 +177,7 @@ reason = "Python main also sends the extra_args settings as a second --settings 
 case = "message-stream"
 location = "journal message Unknown"
 rust = '{"message":{"$type":"Unknown","data":{"payload":{"kind":"new"},"session_id":"s","type":"future_frame","uuid":"f-1"}}}'
+typescript = '{"message":{"$type":"Unknown","data":{"payload":{"kind":"new"},"session_id":"s","type":"future_frame","uuid":"f-1"}}}'
 category = "rust-more-robust"
 ref = "src/claude_agent_sdk/_internal/message_parser.py:397-401"
 anchor = 'logger.debug("Skipping unknown message type: %s", message_type)'
@@ -172,6 +188,7 @@ case = "message-stream"
 location = "journal message AssistantMessage#2 /message/content"
 python = '[{"$type":"TextBlock","text":"Noted."}]'
 rust = '[{"$type":"TextBlock","text":"Noted."},{"$type":"Unknown","data":{"citation":{"url":"https://example.invalid"},"type":"citations_delta"}}]'
+typescript = '[{"$type":"TextBlock","text":"Noted."},{"$type":"Unknown","data":{"citation":{"url":"https://example.invalid"},"type":"citations_delta"}}]'
 category = "rust-more-robust"
 ref = "src/claude_agent_sdk/_internal/message_parser.py:168-209"
 anchor = 'match block["type"]:'
@@ -303,9 +320,10 @@ python = "They wait for their 60-second timeout: neither a clean end of the outp
 rust = "They fail at once with `ErrorKind::ConnectionClosed` (`crates/claude-agent-rust-sdk/tests/control_protocol.rs::disconnect_fails_pending_requests_at_once` shows the close)."
 ref = "src/claude_agent_sdk/_internal/query.py:791-793"
 anchor = "with anyio.fail_after(timeout):"
-category = "rust-more-robust"
-reason = "No answer can come once the output has ended or the session is closed."
+category = "rust-floor"
+reason = "Clause R0(e) keeps this guard: without it, a request waits for an answer that can no longer come. No answer can come once the output has ended or the session is closed."
 test = "crates/claude-agent-rust-sdk/tests/control_protocol.rs::clean_end_of_output_fails_pending_requests_at_once"
+rows = ["CT30"]
 
 [behavior.reconnect-closes-previous]
 summary = "`connect` on a connected client"
@@ -313,9 +331,10 @@ python = "The new session replaces the old one, which is never closed."
 rust = "The previous session is closed before the new one starts."
 ref = "src/claude_agent_sdk/client.py:208"
 anchor = "self._query = Query("
-category = "rust-more-robust"
-reason = "An unclosed session leaks a CLI process."
+category = "rust-floor"
+reason = "Clause R0(e) keeps this guard: without it, the replaced session leaves its CLI process running. An unclosed session leaks a CLI process."
 test = "crates/claude-agent-rust-sdk/tests/client.rs::connect_on_a_connected_client_closes_the_previous_session_first"
+rows = ["CT76"]
 
 [behavior.duplicate-tool-names]
 summary = "Two in-process tools with the same name"
@@ -673,9 +692,10 @@ python = "Only an empty id is refused; `x/../../secret` becomes part of the subp
 rust = "An id that holds `/`, `\\`, or NUL returns no message, and nothing is loaded. With `list_subkeys`, as upstream, the subagent is found by the last segment of a listed subkey, so the check does not apply."
 ref = "src/claude_agent_sdk/_internal/sessions.py:2206"
 anchor = 'if not agent_id:'
-category = "rust-stricter"
-reason = "An adapter that maps subpaths to files would otherwise read outside the subagents of the session; no agent id the CLI writes has a separator."
+category = "rust-floor"
+reason = "Clause R0(a) keeps this guard: without it, an agent id holding path segments reads outside the session's subagents. An adapter that maps subpaths to files would otherwise read outside the subagents of the session; no agent id the CLI writes has a separator."
 test = "crates/claude-agent-rust-sdk/tests/session_store_helpers.rs::an_agent_id_that_is_not_one_segment_loads_nothing"
+rows = ["SE121"]
 
 [behavior.mirror-canonical-projects-dir]
 summary = "A mirror frame whose path goes through the real path of a linked projects directory"
@@ -683,9 +703,10 @@ python = "The path is compared with the projects directory lexically (`os.path.r
 rust = "The frame is matched against the projects directory, then against its real path, and mirrored under the same key."
 ref = "src/claude_agent_sdk/_internal/session_store.py:159"
 anchor = 'rel = os.path.relpath(file_path, projects_dir)'
-category = "rust-more-robust"
-reason = "The CLI may report the transcript under the resolved path of its config directory; the transcript is the same file."
+category = "rust-floor"
+reason = "Clause R0(b) keeps this guard: without it, a transcript the CLI wrote under the real path of its projects directory is not mirrored and is lost to the store. The CLI may report the transcript under the resolved path of its config directory; the transcript is the same file."
 test = "crates/claude-agent-rust-sdk/src/lib.rs::mirror::tests::a_frame_under_the_real_path_of_a_linked_projects_directory_is_mirrored @unix"
+rows = ["SE159"]
 
 [behavior.import-bare-jsonl-name]
 summary = "A file named `.jsonl` among the subagent transcripts, on import"
@@ -773,9 +794,10 @@ python = "The write is awaited with no limit, then `anyio.fail_after(timeout)` b
 rust = "One timeout bounds the write and the wait together, so the call fails with `ErrorKind::ControlTimeout` after the limit (60 s, or the initialize timeout). The frame is queued whole and stays cancel-safe."
 ref = "src/claude_agent_sdk/_internal/query.py:788-792"
 anchor = 'await self.transport.write(json.dumps(control_request)'
-category = "rust-more-robust"
-reason = "The crate documents that a control request fails with `ControlTimeout` when the CLI does not answer in time; a CLI that does not read its input does not answer either."
+category = "rust-floor"
+reason = "Clause R0(e) keeps this guard: without it, a request to a CLI that never reads it waits forever. The crate documents that a control request fails with `ControlTimeout` when the CLI does not answer in time; a CLI that does not read its input does not answer either."
 test = "crates/claude-agent-rust-sdk/tests/control_protocol.rs::a_control_request_whose_write_never_completes_times_out"
+rows = ["CT26"]
 
 [behavior.tool-annotation-extra-keys]
 summary = "Annotation keys MCP does not define, set on an in-process tool"
@@ -803,9 +825,10 @@ python = "`Popen(user=...)` only switches the user id: the child keeps the group
 rust = "The child takes the user id, the primary group, and the supplementary groups the group database lists for the user, as `sudo -u` gives them, up to the `NGROUPS_MAX` the system allows (16 on macOS, where `setgroups` refuses a longer list)."
 ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:835"
 anchor = "user=self._options.user,"
-category = "deliberate"
-reason = "A CLI meant to run as an unprivileged user must not hold root's groups, and needs the groups of that user (`docker`, for example) to use what it may use."
+category = "rust-floor"
+reason = "Clause R0(f) keeps this guard: without it, the CLI keeps the groups of a root parent the program asked to drop. A CLI meant to run as an unprivileged user must not hold root's groups, and needs the groups of that user (`docker`, for example) to use what it may use."
 test = "crates/claude-agent-rust-sdk/tests/transport.rs::the_process_runs_as_the_requested_user @unix"
+rows = ["TR47"]
 
 [behavior.debug-redacts-secrets]
 summary = "Printing options or an MCP server configuration for debugging"
@@ -877,15 +900,27 @@ category = "deliberate"
 reason = "Typed fields cannot hold a value of another type; returning the whole frame untouched keeps every value reachable."
 test = "crates/claude-agent-rust-sdk/tests/message_parser.rs::init_data_is_none_when_a_field_has_the_wrong_type_and_the_frame_stays_reachable"
 
+[behavior.failed-connect-closes-transport]
+summary = "A transport whose connect failed"
+python = "query() awaits connect() with no cleanup, and ClaudeSDKClient.disconnect() closes only a query already built, so the transport stays open"
+rust = "query() and ClaudeSdkClient::connect close the transport once, then return the connect error"
+ref = "src/claude_agent_sdk/_internal/client.py:98"
+anchor = "await chosen_transport.connect()"
+category = "rust-floor"
+reason = "Clause R0(e) keeps this guard: without it, a transport whose connect failed is left open, with whatever process it started. For the client, `crates/claude-agent-rust-sdk/tests/client.rs::failed_connect_leaves_nothing_running` shows the same close."
+test = "crates/claude-agent-rust-sdk/tests/query.rs::a_transport_whose_connect_fails_is_closed_exactly_once"
+rows = ["CT78"]
+
 [behavior.disconnect-during-connect]
 summary = "`disconnect()` called while `connect()` waits for the `initialize` answer"
 python = "`disconnect()` closes the query at once, but `connect()` keeps waiting for its `initialize` answer and fails only at the 60-second timeout (probe of 2026-11-21 with a transport that never answers)."
 rust = "`disconnect()` closes the session being opened, and `connect()` fails at once with `ErrorKind::ConnectionClosed`."
 ref = "src/claude_agent_sdk/client.py:244"
 anchor = "await self._query.initialize()"
-category = "rust-more-robust"
-reason = "No answer can come once the session is closed, as for the other pending requests (`[behavior.pending-requests-fail-at-end]`)."
+category = "rust-floor"
+reason = "Clause R0(e) keeps this guard: without it, `connect()` waits for an answer that can no longer come. No answer can come once the session is closed, as for the other pending requests (`[behavior.pending-requests-fail-at-end]`)."
 test = "crates/claude-agent-rust-sdk/tests/client.rs::disconnect_during_a_connect_closes_the_session_being_opened_at_once"
+rows = ["CT77"]
 
 [behavior.client-drop-closes-detached]
 summary = "A client left without `disconnect`, the counterpart of leaving `async with` early"
@@ -946,3 +981,1698 @@ anchor = 'current = by_uuid.get(parent) if parent else None'
 category = "python-defect"
 reason = "The CLI writes one assistant entry per tool call, so the walk alone shows part of what the subagent did. The fix is upstream's unmerged `origin/fix/subagent-parallel-tool-reads` (`ace61b6`), and TS 0.3.333 runs the same recovery on subagent reads. Remove this entry when an upstream tag brings the fix."
 test = "crates/claude-agent-rust-sdk/tests/sessions.rs::a_parallel_subagent_turn_keeps_its_three_tool_calls_and_results"
+
+# TypeScript differences, found by `cargo xtask parity-diff --typescript`:
+# where Rust and Python agree and the TypeScript SDK does not, each entry
+# names in `rows` the row of parity/behaviors.toml that decides it.
+
+[wire.entrypoint-label-inherited]
+case = "inherited-environment"
+location = "env CLAUDE_CODE_ENTRYPOINT"
+python = '"sdk-py"'
+rust = '"sdk-rs"'
+typescript = '"outer-app"'
+category = "deliberate"
+reason = "The label difference of entrypoint-label, where the program inherits a CLAUDE_CODE_ENTRYPOINT: TypeScript sets sdk-ts only when the variable is unset, so the inherited value reaches the CLI; Python and Rust overwrite it with their own label. Row TR33 (R3d) keeps Python's overwrite."
+rows = ["TR33"]
+
+[wire.ts-crash-reporting-bun-enable-crash-reporting]
+case = "*"
+location = "env BUN_ENABLE_CRASH_REPORTING"
+typescript = '"0"'
+category = "typescript-differs"
+reason = "TypeScript sets BUN_ENABLE_CRASH_REPORTING=0 for the CLI unless the caller set it (sdk.mjs `c.BUN_ENABLE_CRASH_REPORTING=\"0\"`); Python and Rust leave it unset. Row TR39 (R3d) keeps Python's environment."
+rows = ["TR39"]
+
+[wire.ts-no-current-directory-in-path-nodefaultcurrentdirectoryinexepath]
+case = "*"
+location = "env NoDefaultCurrentDirectoryInExePath"
+typescript = '"1"'
+category = "typescript-differs"
+reason = "TypeScript sets NoDefaultCurrentDirectoryInExePath=1 in its own process when it is imported, so the CLI inherits it; Python and Rust do not set it. Row D05 (R3c) is a gap: US-105 makes Rust set it for the CLI and rewrites this entry."
+rows = ["D05"]
+
+[wire.ts-claudecode-passed-on-claudecode]
+case = "inherited-environment"
+location = "env CLAUDECODE"
+typescript = '"1"'
+category = "typescript-differs"
+reason = "TypeScript passes an inherited CLAUDECODE on to the CLI; Python and Rust remove it, so the CLI does not take itself for a nested session. Row TR34 (R3d) keeps Python's environment."
+rows = ["TR34"]
+
+[wire.ts-pwd-pwd]
+case = "every-cli-option"
+location = "env PWD"
+python = '"<work>"'
+rust = '"<work>"'
+category = "typescript-differs"
+reason = "Python and Rust set PWD to the cwd option for the CLI; TypeScript leaves PWD as inherited. Row TR40 (R3d) keeps Python's environment."
+rows = ["TR40"]
+
+[wire.ts-request-key-order-initialize-key-order]
+case = "*"
+location = "frame control_request:initialize  (key order)"
+python = '["type","request_id","request"]'
+rust = '["type","request_id","request"]'
+typescript = '["request_id","type","request"]'
+category = "typescript-differs"
+reason = "TypeScript writes `request_id` before `type` in its control requests (sdk.mjs `let s={request_id:o,type:\"control_request\",request:e`); Python and Rust write `type` first. The CLI reads the frame by key; row CT24 (R3d) keeps Python's order. TypeScript's random id itself is normalized (parity/README.md, Normalization)."
+rows = ["CT24"]
+
+[wire.ts-request-key-order-get-context-usage-key-order]
+case = "client-every-step"
+location = "frame control_request:get_context_usage  (key order)"
+python = '["type","request_id","request"]'
+rust = '["type","request_id","request"]'
+typescript = '["request_id","type","request"]'
+category = "typescript-differs"
+reason = "TypeScript writes `request_id` before `type` in its control requests (sdk.mjs `let s={request_id:o,type:\"control_request\",request:e`); Python and Rust write `type` first. The CLI reads the frame by key; row CT24 (R3d) keeps Python's order. TypeScript's random id itself is normalized (parity/README.md, Normalization)."
+rows = ["CT24"]
+
+[wire.ts-request-key-order-interrupt-key-order]
+case = "client-every-step"
+location = "frame control_request:interrupt  (key order)"
+python = '["type","request_id","request"]'
+rust = '["type","request_id","request"]'
+typescript = '["request_id","type","request"]'
+category = "typescript-differs"
+reason = "TypeScript writes `request_id` before `type` in its control requests (sdk.mjs `let s={request_id:o,type:\"control_request\",request:e`); Python and Rust write `type` first. The CLI reads the frame by key; row CT24 (R3d) keeps Python's order. TypeScript's random id itself is normalized (parity/README.md, Normalization)."
+rows = ["CT24"]
+
+[wire.ts-request-key-order-mcp-reconnect-key-order]
+case = "client-every-step"
+location = "frame control_request:mcp_reconnect  (key order)"
+python = '["type","request_id","request"]'
+rust = '["type","request_id","request"]'
+typescript = '["request_id","type","request"]'
+category = "typescript-differs"
+reason = "TypeScript writes `request_id` before `type` in its control requests (sdk.mjs `let s={request_id:o,type:\"control_request\",request:e`); Python and Rust write `type` first. The CLI reads the frame by key; row CT24 (R3d) keeps Python's order. TypeScript's random id itself is normalized (parity/README.md, Normalization)."
+rows = ["CT24"]
+
+[wire.ts-request-key-order-mcp-status-key-order]
+case = "client-every-step"
+location = "frame control_request:mcp_status  (key order)"
+python = '["type","request_id","request"]'
+rust = '["type","request_id","request"]'
+typescript = '["request_id","type","request"]'
+category = "typescript-differs"
+reason = "TypeScript writes `request_id` before `type` in its control requests (sdk.mjs `let s={request_id:o,type:\"control_request\",request:e`); Python and Rust write `type` first. The CLI reads the frame by key; row CT24 (R3d) keeps Python's order. TypeScript's random id itself is normalized (parity/README.md, Normalization)."
+rows = ["CT24"]
+
+[wire.ts-request-key-order-mcp-toggle-key-order]
+case = "client-every-step"
+location = "frame control_request:mcp_toggle  (key order)"
+python = '["type","request_id","request"]'
+rust = '["type","request_id","request"]'
+typescript = '["request_id","type","request"]'
+category = "typescript-differs"
+reason = "TypeScript writes `request_id` before `type` in its control requests (sdk.mjs `let s={request_id:o,type:\"control_request\",request:e`); Python and Rust write `type` first. The CLI reads the frame by key; row CT24 (R3d) keeps Python's order. TypeScript's random id itself is normalized (parity/README.md, Normalization)."
+rows = ["CT24"]
+
+[wire.ts-request-key-order-rewind-files-key-order]
+case = "client-every-step"
+location = "frame control_request:rewind_files  (key order)"
+python = '["type","request_id","request"]'
+rust = '["type","request_id","request"]'
+typescript = '["request_id","type","request"]'
+category = "typescript-differs"
+reason = "TypeScript writes `request_id` before `type` in its control requests (sdk.mjs `let s={request_id:o,type:\"control_request\",request:e`); Python and Rust write `type` first. The CLI reads the frame by key; row CT24 (R3d) keeps Python's order. TypeScript's random id itself is normalized (parity/README.md, Normalization)."
+rows = ["CT24"]
+
+[wire.ts-request-key-order-set-model-key-order]
+case = "*"
+location = "frame control_request:set_model  (key order)"
+python = '["type","request_id","request"]'
+rust = '["type","request_id","request"]'
+typescript = '["request_id","type","request"]'
+category = "typescript-differs"
+reason = "TypeScript writes `request_id` before `type` in its control requests (sdk.mjs `let s={request_id:o,type:\"control_request\",request:e`); Python and Rust write `type` first. The CLI reads the frame by key; row CT24 (R3d) keeps Python's order. TypeScript's random id itself is normalized (parity/README.md, Normalization)."
+rows = ["CT24"]
+
+[wire.ts-request-key-order-set-permission-mode-key-order]
+case = "client-every-step"
+location = "frame control_request:set_permission_mode  (key order)"
+python = '["type","request_id","request"]'
+rust = '["type","request_id","request"]'
+typescript = '["request_id","type","request"]'
+category = "typescript-differs"
+reason = "TypeScript writes `request_id` before `type` in its control requests (sdk.mjs `let s={request_id:o,type:\"control_request\",request:e`); Python and Rust write `type` first. The CLI reads the frame by key; row CT24 (R3d) keeps Python's order. TypeScript's random id itself is normalized (parity/README.md, Normalization)."
+rows = ["CT24"]
+
+[wire.ts-request-key-order-stop-task-key-order]
+case = "client-every-step"
+location = "frame control_request:stop_task  (key order)"
+python = '["type","request_id","request"]'
+rust = '["type","request_id","request"]'
+typescript = '["request_id","type","request"]'
+category = "typescript-differs"
+reason = "TypeScript writes `request_id` before `type` in its control requests (sdk.mjs `let s={request_id:o,type:\"control_request\",request:e`); Python and Rust write `type` first. The CLI reads the frame by key; row CT24 (R3d) keeps Python's order. TypeScript's random id itself is normalized (parity/README.md, Normalization)."
+rows = ["CT24"]
+
+[wire.ts-equals-form-max-budget-usd-equals]
+case = "budget-as-integer"
+location = "arg --max-budget-usd="
+typescript = '"5"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-max-budget-usd-equals-2]
+case = "budget-in-exponent-form"
+location = "arg --max-budget-usd="
+typescript = '"0.00001"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-permission-prompt-tool]
+case = "*"
+location = "arg --permission-prompt-tool"
+python = '"stdio"'
+rust = '"stdio"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-permission-prompt-tool-equals]
+case = "*"
+location = "arg --permission-prompt-tool="
+typescript = '"stdio"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-add-dir]
+case = "every-cli-option"
+location = "arg --add-dir"
+python = '"<work>/extra"'
+rust = '"<work>/extra"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-add-dir-1]
+case = "every-cli-option"
+location = "arg --add-dir[1]"
+python = '"<work>/more"'
+rust = '"<work>/more"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-add-dir-equals]
+case = "every-cli-option"
+location = "arg --add-dir="
+typescript = '"<work>/extra"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-add-dir-equals-1]
+case = "every-cli-option"
+location = "arg --add-dir=[1]"
+typescript = '"<work>/more"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-allowedtools]
+case = "every-cli-option"
+location = "arg --allowedTools"
+python = '"Read,Bash(git status)"'
+rust = '"Read,Bash(git status)"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-allowedtools-equals]
+case = "every-cli-option"
+location = "arg --allowedTools="
+typescript = '"Read,Bash(git status)"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-disallowedtools]
+case = "every-cli-option"
+location = "arg --disallowedTools"
+python = '"Write,WebFetch"'
+rust = '"Write,WebFetch"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-disallowedtools-equals]
+case = "every-cli-option"
+location = "arg --disallowedTools="
+typescript = '"Write,WebFetch"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-effort]
+case = "every-cli-option"
+location = "arg --effort"
+python = '"high"'
+rust = '"high"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-effort-equals]
+case = "every-cli-option"
+location = "arg --effort="
+typescript = '"high"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-fallback-model]
+case = "every-cli-option"
+location = "arg --fallback-model"
+python = '"claude-haiku-5-5"'
+rust = '"claude-haiku-5-5"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-fallback-model-equals]
+case = "every-cli-option"
+location = "arg --fallback-model="
+typescript = '"claude-haiku-5-5"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-json-schema]
+case = "every-cli-option"
+location = "arg --json-schema"
+python = '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}'
+rust = '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-json-schema-equals]
+case = "every-cli-option"
+location = "arg --json-schema="
+typescript = '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-max-budget-usd]
+case = "every-cli-option"
+location = "arg --max-budget-usd"
+python = '"2.0"'
+rust = '"2.0"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-max-budget-usd-equals-3]
+case = "every-cli-option"
+location = "arg --max-budget-usd="
+typescript = '"2"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-max-thinking-tokens]
+case = "every-cli-option"
+location = "arg --max-thinking-tokens"
+python = '"2048"'
+rust = '"2048"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-max-thinking-tokens-equals]
+case = "every-cli-option"
+location = "arg --max-thinking-tokens="
+typescript = '"2048"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-max-turns]
+case = "every-cli-option"
+location = "arg --max-turns"
+python = '"3"'
+rust = '"3"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-max-turns-equals]
+case = "every-cli-option"
+location = "arg --max-turns="
+typescript = '"3"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-model]
+case = "every-cli-option"
+location = "arg --model"
+python = '"claude-sonnet-5-5"'
+rust = '"claude-sonnet-5-5"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-model-equals]
+case = "every-cli-option"
+location = "arg --model="
+typescript = '"claude-sonnet-5-5"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-permission-mode]
+case = "every-cli-option"
+location = "arg --permission-mode"
+python = '"acceptEdits"'
+rust = '"acceptEdits"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-permission-mode-equals]
+case = "every-cli-option"
+location = "arg --permission-mode="
+typescript = '"acceptEdits"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-tools]
+case = "every-cli-option"
+location = "arg --tools"
+python = '"Read,Bash"'
+rust = '"Read,Bash"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-tools-equals]
+case = "every-cli-option"
+location = "arg --tools="
+typescript = '"Read,Bash"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-betas]
+case = "every-other-cli-option"
+location = "arg --betas"
+python = '"context-1m-2025-08-07"'
+rust = '"context-1m-2025-08-07"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-betas-equals]
+case = "every-other-cli-option"
+location = "arg --betas="
+typescript = '"context-1m-2025-08-07"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-max-thinking-tokens-2]
+case = "every-other-cli-option"
+location = "arg --max-thinking-tokens"
+python = '"4096"'
+rust = '"4096"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-max-thinking-tokens-equals-2]
+case = "every-other-cli-option"
+location = "arg --max-thinking-tokens="
+typescript = '"4096"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-permission-prompt-tool-2]
+case = "every-other-cli-option"
+location = "arg --permission-prompt-tool"
+python = '"mcp__auth__approve"'
+rust = '"mcp__auth__approve"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-permission-prompt-tool-equals-2]
+case = "every-other-cli-option"
+location = "arg --permission-prompt-tool="
+typescript = '"mcp__auth__approve"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-plugin-dir]
+case = "every-other-cli-option"
+location = "arg --plugin-dir"
+python = '"<work>/plugins/one"'
+rust = '"<work>/plugins/one"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-plugin-dir-1]
+case = "every-other-cli-option"
+location = "arg --plugin-dir[1]"
+python = '"<work>/plugins/two"'
+rust = '"<work>/plugins/two"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-plugin-dir-equals]
+case = "every-other-cli-option"
+location = "arg --plugin-dir="
+typescript = '"<work>/plugins/one"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-plugin-dir-equals-1]
+case = "every-other-cli-option"
+location = "arg --plugin-dir=[1]"
+typescript = '"<work>/plugins/two"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-task-budget]
+case = "every-other-cli-option"
+location = "arg --task-budget"
+python = '"50000"'
+rust = '"50000"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-task-budget-equals]
+case = "every-other-cli-option"
+location = "arg --task-budget="
+typescript = '"50000"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-allowedtools-2]
+case = "initialize-fields"
+location = "arg --allowedTools"
+python = '"Skill(pdf),Skill(docx)"'
+rust = '"Skill(pdf),Skill(docx)"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-allowedtools-equals-2]
+case = "initialize-fields"
+location = "arg --allowedTools="
+typescript = '"Skill(pdf),Skill(docx)"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-json-schema-2]
+case = "key-order"
+location = "arg --json-schema"
+python = '{"type":"object","properties":{"reasoning":{"type":"string","description":"Think first"},"answer":{"type":"string"},"confidence":{"type":"number","minimum":0,"maximum":1}},"required":["reasoning","answer"],"additionalProperties":false}'
+rust = '{"type":"object","properties":{"reasoning":{"type":"string","description":"Think first"},"answer":{"type":"string"},"confidence":{"type":"number","minimum":0,"maximum":1}},"required":["reasoning","answer"],"additionalProperties":false}'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-json-schema-equals-2]
+case = "key-order"
+location = "arg --json-schema="
+typescript = '{"type":"object","properties":{"reasoning":{"type":"string","description":"Think first"},"answer":{"type":"string"},"confidence":{"type":"number","minimum":0,"maximum":1}},"required":["reasoning","answer"],"additionalProperties":false}'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-allowedtools-3]
+case = "skills-all"
+location = "arg --allowedTools"
+python = '"Read,Skill"'
+rust = '"Read,Skill"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-allowedtools-equals-3]
+case = "skills-all"
+location = "arg --allowedTools="
+typescript = '"Read,Skill"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-thinking]
+case = "thinking-adaptive"
+location = "arg --thinking"
+python = '"adaptive"'
+rust = '"adaptive"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-thinking-display]
+case = "thinking-adaptive"
+location = "arg --thinking-display"
+python = '"summarized"'
+rust = '"summarized"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-thinking-display-equals]
+case = "thinking-adaptive"
+location = "arg --thinking-display="
+typescript = '"summarized"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-thinking-equals]
+case = "thinking-adaptive"
+location = "arg --thinking="
+typescript = '"adaptive"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-thinking-2]
+case = "thinking-disabled-overrides-budget"
+location = "arg --thinking"
+python = '"disabled"'
+rust = '"disabled"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-thinking-equals-2]
+case = "thinking-disabled-overrides-budget"
+location = "arg --thinking="
+typescript = '"disabled"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-tools-2]
+case = "tools-empty"
+location = "arg --tools"
+python = '""'
+rust = '""'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-tools-equals-2]
+case = "tools-empty"
+location = "arg --tools="
+typescript = '""'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-tools-3]
+case = "tools-preset-and-empty-lists"
+location = "arg --tools"
+python = '"default"'
+rust = '"default"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-equals-form-tools-equals-3]
+case = "tools-preset-and-empty-lists"
+location = "arg --tools="
+typescript = '"default"'
+category = "typescript-differs"
+reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
+rows = ["TR2"]
+
+[wire.ts-system-prompt-in-initialize-system-prompt]
+case = "*"
+location = "arg --system-prompt"
+python = '""'
+rust = '""'
+category = "typescript-differs"
+reason = "TypeScript sends the system prompt in the initialize request as `systemPrompt: [text]` (an empty text when none is set) and never as --system-prompt; Python and Rust pass --system-prompt. Row TR3 (R3b) is a gap: US-117 moves Rust to the initialize request and rewrites this entry."
+rows = ["TR3"]
+
+[wire.ts-system-prompt-in-initialize-initialize-request-systemprompt]
+case = "*"
+location = "frame control_request:initialize /request/systemPrompt"
+typescript = '[""]'
+category = "typescript-differs"
+reason = "TypeScript sends the system prompt in the initialize request as `systemPrompt: [text]` (an empty text when none is set) and never as --system-prompt; Python and Rust pass --system-prompt. Row TR3 (R3b) is a gap: US-117 moves Rust to the initialize request and rewrites this entry."
+rows = ["TR3"]
+
+[wire.ts-system-prompt-in-initialize-system-prompt-2]
+case = "every-cli-option"
+location = "arg --system-prompt"
+python = '"You are terse."'
+rust = '"You are terse."'
+category = "typescript-differs"
+reason = "TypeScript sends the system prompt in the initialize request as `systemPrompt: [text]` (an empty text when none is set) and never as --system-prompt; Python and Rust pass --system-prompt. Row TR3 (R3b) is a gap: US-117 moves Rust to the initialize request and rewrites this entry."
+rows = ["TR3"]
+
+[wire.ts-system-prompt-in-initialize-initialize-request-systemprompt-2]
+case = "every-cli-option"
+location = "frame control_request:initialize /request/systemPrompt"
+typescript = '["You are terse."]'
+category = "typescript-differs"
+reason = "TypeScript sends the system prompt in the initialize request as `systemPrompt: [text]` (an empty text when none is set) and never as --system-prompt; Python and Rust pass --system-prompt. Row TR3 (R3b) is a gap: US-117 moves Rust to the initialize request and rewrites this entry."
+rows = ["TR3"]
+
+[wire.ts-system-prompt-in-initialize-system-prompt-3]
+case = "system-prompt-custom"
+location = "arg --system-prompt"
+python = '"You are a calculator."'
+rust = '"You are a calculator."'
+category = "typescript-differs"
+reason = "TypeScript sends the system prompt in the initialize request as `systemPrompt: [text]` (an empty text when none is set) and never as --system-prompt; Python and Rust pass --system-prompt. Row TR3 (R3b) is a gap: US-117 moves Rust to the initialize request and rewrites this entry."
+rows = ["TR3"]
+
+[wire.ts-system-prompt-in-initialize-initialize-request-systemprompt-3]
+case = "system-prompt-custom"
+location = "frame control_request:initialize /request/systemPrompt"
+typescript = '["You are a calculator."]'
+category = "typescript-differs"
+reason = "TypeScript sends the system prompt in the initialize request as `systemPrompt: [text]` (an empty text when none is set) and never as --system-prompt; Python and Rust pass --system-prompt. Row TR3 (R3b) is a gap: US-117 moves Rust to the initialize request and rewrites this entry."
+rows = ["TR3"]
+
+[wire.ts-append-in-initialize-append-system-prompt]
+case = "system-prompt-preset"
+location = "arg --append-system-prompt"
+python = '"Answer in French."'
+rust = '"Answer in French."'
+category = "typescript-differs"
+reason = "TypeScript sends a preset's append text in the initialize request as `appendSystemPrompt`; Python and Rust pass --append-system-prompt. Row TR3 (R3b) is a gap: US-117 moves Rust to the initialize request and rewrites this entry."
+rows = ["TR3"]
+
+[wire.ts-append-in-initialize-initialize-request-appendsystemprompt]
+case = "system-prompt-preset"
+location = "frame control_request:initialize /request/appendSystemPrompt"
+typescript = '"Answer in French."'
+category = "typescript-differs"
+reason = "TypeScript sends a preset's append text in the initialize request as `appendSystemPrompt`; Python and Rust pass --append-system-prompt. Row TR3 (R3b) is a gap: US-117 moves Rust to the initialize request and rewrites this entry."
+rows = ["TR3"]
+
+[wire.ts-json-schema-in-initialize-initialize-request-jsonschema]
+case = "every-cli-option"
+location = "frame control_request:initialize /request/jsonSchema"
+typescript = '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}'
+category = "typescript-differs"
+reason = "TypeScript also sends the output schema in the initialize request as `jsonSchema`; Python and Rust pass it on the command line only. Row CT7 (R3b) is a gap: US-117 adds it to the Rust initialize request and rewrites this entry."
+rows = ["CT7"]
+
+[wire.ts-json-schema-in-initialize-initialize-request-jsonschema-2]
+case = "key-order"
+location = "frame control_request:initialize /request/jsonSchema"
+typescript = '{"type":"object","properties":{"reasoning":{"type":"string","description":"Think first"},"answer":{"type":"string"},"confidence":{"type":"number","minimum":0,"maximum":1}},"required":["reasoning","answer"],"additionalProperties":false}'
+category = "typescript-differs"
+reason = "TypeScript also sends the output schema in the initialize request as `jsonSchema`; Python and Rust pass it on the command line only. Row CT7 (R3b) is a gap: US-117 adds it to the Rust initialize request and rewrites this entry."
+rows = ["CT7"]
+
+[wire.ts-hooks-null-initialize-request-hooks]
+case = "*"
+location = "frame control_request:initialize /request/hooks"
+python = 'null'
+rust = 'null'
+category = "typescript-differs"
+reason = "Without hooks, Python and Rust send `hooks: null` in the initialize request; TypeScript leaves the key out (JSON.stringify drops undefined). The CLI reads both alike; row CT2 (R3d) keeps Python's form."
+rows = ["CT2"]
+
+[wire.ts-matcher-null-initialize-request-hooks-notification-0-matcher]
+case = "hook-callback"
+location = "frame control_request:initialize /request/hooks/Notification/0/matcher"
+python = 'null'
+rust = 'null'
+category = "typescript-differs"
+reason = "A hook matcher without a matcher: Python and Rust send `matcher: null`, TypeScript, whose `matcher?: string` cannot hold null, leaves the key out. The CLI reads both alike. Row D16 (R4) leaves the form out of the score."
+rows = ["D16"]
+
+[wire.ts-matcher-null-initialize-request-hooks-permissionrequest-0-matcher]
+case = "hook-callback"
+location = "frame control_request:initialize /request/hooks/PermissionRequest/0/matcher"
+python = 'null'
+rust = 'null'
+category = "typescript-differs"
+reason = "A hook matcher without a matcher: Python and Rust send `matcher: null`, TypeScript, whose `matcher?: string` cannot hold null, leaves the key out. The CLI reads both alike. Row D16 (R4) leaves the form out of the score."
+rows = ["D16"]
+
+[wire.ts-matcher-null-initialize-request-hooks-posttooluse-0-matcher]
+case = "hook-callback"
+location = "frame control_request:initialize /request/hooks/PostToolUse/0/matcher"
+python = 'null'
+rust = 'null'
+category = "typescript-differs"
+reason = "A hook matcher without a matcher: Python and Rust send `matcher: null`, TypeScript, whose `matcher?: string` cannot hold null, leaves the key out. The CLI reads both alike. Row D16 (R4) leaves the form out of the score."
+rows = ["D16"]
+
+[wire.ts-matcher-null-initialize-request-hooks-subagentstart-0-matcher]
+case = "hook-callback"
+location = "frame control_request:initialize /request/hooks/SubagentStart/0/matcher"
+python = 'null'
+rust = 'null'
+category = "typescript-differs"
+reason = "A hook matcher without a matcher: Python and Rust send `matcher: null`, TypeScript, whose `matcher?: string` cannot hold null, leaves the key out. The CLI reads both alike. Row D16 (R4) leaves the form out of the score."
+rows = ["D16"]
+
+[wire.ts-matcher-null-initialize-request-hooks-userpromptsubmit-0-matcher]
+case = "hook-callback"
+location = "frame control_request:initialize /request/hooks/UserPromptSubmit/0/matcher"
+python = 'null'
+rust = 'null'
+category = "typescript-differs"
+reason = "A hook matcher without a matcher: Python and Rust send `matcher: null`, TypeScript, whose `matcher?: string` cannot hold null, leaves the key out. The CLI reads both alike. Row D16 (R4) leaves the form out of the score."
+rows = ["D16"]
+
+[wire.ts-initialize-key-order-initialize-request-key-order]
+case = "system-prompt-preset"
+location = "frame control_request:initialize /request (key order)"
+python = '["subtype","excludeDynamicSections","systemPromptSnapshot"]'
+rust = '["subtype","excludeDynamicSections","systemPromptSnapshot"]'
+typescript = '["subtype","systemPromptSnapshot","excludeDynamicSections"]'
+category = "typescript-differs"
+reason = "TypeScript writes `systemPromptSnapshot` before `excludeDynamicSections` in the initialize request, Python and Rust the other way round. The CLI reads the request by key. Row D17 (R4) leaves the order out of the score."
+rows = ["D17"]
+
+[wire.ts-user-content-blocks-frame-user-message-content]
+case = "*"
+location = "frame user /message/content"
+python = '"Say hello"'
+rust = '"Say hello"'
+typescript = '[{"type":"text","text":"Say hello"}]'
+category = "typescript-differs"
+reason = "A one-shot query with a string prompt: TypeScript sends the user content as one text block, Python and Rust as the string. The CLI reads both; row CT69 (R3d) keeps Python's form."
+rows = ["CT69"]
+
+[wire.ts-user-content-blocks-frame-user-message-content-2]
+case = "*"
+location = "frame user /message/content"
+python = '"Go"'
+rust = '"Go"'
+typescript = '[{"type":"text","text":"Go"}]'
+category = "typescript-differs"
+reason = "A one-shot query with a string prompt: TypeScript sends the user content as one text block, Python and Rust as the string. The CLI reads both; row CT69 (R3d) keeps Python's form."
+rows = ["CT69"]
+
+[wire.ts-setting-sources-setting-sources-equals]
+case = "*"
+location = "arg --setting-sources="
+python = '"user,project"'
+rust = '"user,project"'
+category = "typescript-differs"
+reason = "With skills set and no setting sources, Python and Rust add --setting-sources=user,project so the CLI finds the skills; TypeScript adds only the Skill tool and keeps the CLI's default sources. Row TR6 (R3d) keeps Python's command line."
+rows = ["TR6"]
+
+[wire.ts-sandbox-fail-if-unavailable-settings-sandbox-failifunavailable]
+case = "*"
+location = "arg --settings /sandbox/failIfUnavailable"
+typescript = 'true'
+category = "typescript-differs"
+reason = "TypeScript adds `failIfUnavailable: true` to an enabled sandbox that does not set it; Python and Rust send the sandbox as given. Row TR24 (R3c) is a gap: US-103 makes Rust add it and rewrites this entry."
+rows = ["TR24"]
+
+[wire.ts-tool-use-id-perm-1-tooluseid]
+case = "*"
+location = "frame control_response:perm-1 /response/response/toolUseID"
+typescript = '"toolu_1"'
+category = "typescript-differs"
+reason = "TypeScript adds `toolUseID` to its can_use_tool answer; Python and Rust answer without it. Row CT44 (R3d) keeps Python's answer."
+rows = ["CT44"]
+
+[wire.ts-updated-input-perm-1-updatedinput]
+case = "concurrent-callbacks"
+location = "frame control_response:perm-1 /response/response/updatedInput"
+python = '{"file_path":"/c/a.txt"}'
+rust = '{"file_path":"/c/a.txt"}'
+category = "typescript-differs"
+reason = "An allow without updated input: Python and Rust send the original input as `updatedInput`, TypeScript sends no `updatedInput`. Row TY44 (R3d) keeps Python's answer."
+rows = ["TY44"]
+
+[wire.ts-updated-input-perm-1-updatedinput-2]
+case = "*"
+location = "frame control_response:perm-1 /response/response/updatedInput"
+python = '{"command":"npm test"}'
+rust = '{"command":"npm test"}'
+category = "typescript-differs"
+reason = "An allow without updated input: Python and Rust send the original input as `updatedInput`, TypeScript sends no `updatedInput`. Row TY44 (R3d) keeps Python's answer."
+rows = ["TY44"]
+
+[wire.ts-updated-input-perm-1-updatedinput-3]
+case = "permission-allow"
+location = "frame control_response:perm-1 /response/response/updatedInput"
+python = '{"command":"ls -la"}'
+rust = '{"command":"ls -la"}'
+category = "typescript-differs"
+reason = "An allow without updated input: Python and Rust send the original input as `updatedInput`, TypeScript sends no `updatedInput`. Row TY44 (R3d) keeps Python's answer."
+rows = ["TY44"]
+
+[wire.ts-deny-interrupt-perm-1-interrupt]
+case = "permission-deny-blank-message"
+location = "frame control_response:perm-1 /response/response/interrupt"
+typescript = 'false'
+category = "typescript-differs"
+reason = "A deny: TypeScript forwards the `interrupt: false` the callback returned, Python and Rust leave a false interrupt out. Row TY48 (R3d) keeps Python's answer."
+rows = ["TY48"]
+
+[wire.ts-suggestion-destination-perm-1-updatedpermissions-1-destination]
+case = "permission-allow-suggestions"
+location = "frame control_response:perm-1 /response/response/updatedPermissions/1/destination"
+python = '"session"'
+rust = '"session"'
+category = "typescript-differs"
+reason = "Suggestions sent back as updates: Python and Rust add `destination: \"session\"` where the CLI gave none, TypeScript sends them as received. The CLI requires a destination; row D25 (R1) keeps the value Rust and Python share."
+rows = ["D25"]
+
+[wire.ts-suggestion-destination-perm-1-updatedpermissions-5-destination]
+case = "permission-allow-suggestions"
+location = "frame control_response:perm-1 /response/response/updatedPermissions/5/destination"
+python = '"session"'
+rust = '"session"'
+category = "typescript-differs"
+reason = "Suggestions sent back as updates: Python and Rust add `destination: \"session\"` where the CLI gave none, TypeScript sends them as received. The CLI requires a destination; row D25 (R1) keeps the value Rust and Python share."
+rows = ["D25"]
+
+[wire.ts-unsendable-suggestion-perm-1-updatedpermissions]
+case = "permission-allow-unsendable-suggestion"
+location = "frame control_response:perm-1 /response/response/updatedPermissions"
+typescript = '[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"npm test:*"}],"behavior":"allow","destination":"session"},{"type":"setMode","destination":"session"}]'
+category = "typescript-differs"
+reason = "A suggestion missing a required field: Python and Rust drop every update of the answer, TypeScript sends them all as received. Row TY43 (R3b) is a gap: US-126 makes Rust send the updates as given and rewrites this entry."
+rows = ["TY43"]
+
+[wire.ts-permission-update-key-order-perm-1-updatedpermissions-0-key-order]
+case = "permission-allow-suggestions"
+location = "frame control_response:perm-1 /response/response/updatedPermissions/0 (key order)"
+python = '["type","destination","rules","behavior"]'
+rust = '["type","destination","rules","behavior"]'
+typescript = '["type","rules","behavior","destination"]'
+category = "typescript-differs"
+reason = "Key order of the permission updates written back: TypeScript keeps the CLI's order, Python and Rust write their own. The CLI reads an update by key; row D27 is out of score (R4)."
+rows = ["D27"]
+
+[wire.ts-permission-update-key-order-perm-1-updatedpermissions-2-key-order]
+case = "permission-allow-suggestions"
+location = "frame control_response:perm-1 /response/response/updatedPermissions/2 (key order)"
+python = '["type","destination","rules","behavior"]'
+rust = '["type","destination","rules","behavior"]'
+typescript = '["type","rules","behavior","destination"]'
+category = "typescript-differs"
+reason = "Key order of the permission updates written back: TypeScript keeps the CLI's order, Python and Rust write their own. The CLI reads an update by key; row D27 is out of score (R4)."
+rows = ["D27"]
+
+[wire.ts-permission-update-key-order-perm-1-updatedpermissions-3-key-order]
+case = "permission-allow-suggestions"
+location = "frame control_response:perm-1 /response/response/updatedPermissions/3 (key order)"
+python = '["type","destination","rules","behavior"]'
+rust = '["type","destination","rules","behavior"]'
+typescript = '["type","rules","behavior","destination"]'
+category = "typescript-differs"
+reason = "Key order of the permission updates written back: TypeScript keeps the CLI's order, Python and Rust write their own. The CLI reads an update by key; row D27 is out of score (R4)."
+rows = ["D27"]
+
+[wire.ts-permission-update-key-order-perm-1-updatedpermissions-4-key-order]
+case = "permission-allow-suggestions"
+location = "frame control_response:perm-1 /response/response/updatedPermissions/4 (key order)"
+python = '["type","destination","mode"]'
+rust = '["type","destination","mode"]'
+typescript = '["type","mode","destination"]'
+category = "typescript-differs"
+reason = "Key order of the permission updates written back: TypeScript keeps the CLI's order, Python and Rust write their own. The CLI reads an update by key; row D27 is out of score (R4)."
+rows = ["D27"]
+
+[wire.ts-permission-update-key-order-perm-1-updatedpermissions-6-key-order]
+case = "permission-allow-suggestions"
+location = "frame control_response:perm-1 /response/response/updatedPermissions/6 (key order)"
+python = '["type","destination","directories"]'
+rust = '["type","destination","directories"]'
+typescript = '["type","directories","destination"]'
+category = "typescript-differs"
+reason = "Key order of the permission updates written back: TypeScript keeps the CLI's order, Python and Rust write their own. The CLI reads an update by key; row D27 is out of score (R4)."
+rows = ["D27"]
+
+[wire.ts-unsupported-request-code-odd-1-response-error-code]
+case = "unknown-control-subtype"
+location = "frame control_response:odd-1 /response/error_code"
+typescript = '"unsupported_request"'
+category = "typescript-differs"
+reason = "TypeScript adds `error_code: \"unsupported_request\"` to its error answer to an unknown control subtype; Python and Rust send the error alone. Row CT50 (R3d) keeps Python's answer."
+rows = ["CT50"]
+
+[wire.ts-stdio-type-in-initialize-initialize-request-mcpservers-local-type]
+case = "mcp-servers-over-initialize"
+location = "frame control_request:initialize /request/mcpServers/local/type"
+typescript = '"stdio"'
+category = "typescript-differs"
+reason = "A stdio server sent in the initialize request: TypeScript keeps `type: \"stdio\"`, Rust leaves it out, and Python, which has no such delivery, sends nothing there. Row CT23 (R2) is a gap: US-116 makes Rust keep the type and rewrites this entry."
+rows = ["CT23"]
+
+[wire.ts-sdk-servers-in-initialize-mcp-config]
+case = "*"
+location = "arg --mcp-config"
+python = '{"mcpServers":{"calc":{"type":"sdk","name":"calc"}}}'
+rust = '{"mcpServers":{"calc":{"type":"sdk","name":"calc"}}}'
+category = "typescript-differs"
+reason = "In-process MCP servers: Python and Rust register them in --mcp-config as `{type: sdk}`; TypeScript names them in the initialize request (`sdkMcpServers`) with precomputed answers (`sdkMcpServerManifests`) and puts nothing on the command line. Row MC70 (R3d) keeps Python's registration."
+rows = ["MC70"]
+
+[wire.ts-sdk-servers-in-initialize-initialize-request-sdkmcpservermanifests]
+case = "*"
+location = "frame control_request:initialize /request/sdkMcpServerManifests"
+typescript = '{"calc":{"initializeResult":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"calc","version":"2.0.0"}},"toolsListResult":{"tools":[{"name":"add","description":"Add two numbers","inputSchema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"a":{"type":"number"},"b":{"type":"number"}},"required":["a","b"],"additionalProperties":{}},"annotations":{"title":"Adder","readOnlyHint":true,"idempotentHint":true},"execution":{"taskSupport":"forbidden"}},{"name":"fail","description":"Always fails","inputSchema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{},"additionalProperties":{}},"execution":{"taskSupport":"forbidden"}}]}}}'
+category = "typescript-differs"
+reason = "In-process MCP servers: Python and Rust register them in --mcp-config as `{type: sdk}`; TypeScript names them in the initialize request (`sdkMcpServers`) with precomputed answers (`sdkMcpServerManifests`) and puts nothing on the command line. Row MC70 (R3d) keeps Python's registration."
+rows = ["MC70"]
+
+[wire.ts-sdk-servers-in-initialize-initialize-request-sdkmcpservers]
+case = "*"
+location = "frame control_request:initialize /request/sdkMcpServers"
+typescript = '["calc"]'
+category = "typescript-differs"
+reason = "In-process MCP servers: Python and Rust register them in --mcp-config as `{type: sdk}`; TypeScript names them in the initialize request (`sdkMcpServers`) with precomputed answers (`sdkMcpServerManifests`) and puts nothing on the command line. Row MC70 (R3d) keeps Python's registration."
+rows = ["MC70"]
+
+[wire.ts-sdk-servers-in-initialize-initialize-request-sdkmcpservermanifests-2]
+case = "mcp-protocol-edges"
+location = "frame control_request:initialize /request/sdkMcpServerManifests"
+typescript = '{"calc":{"initializeResult":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"calc","version":"2.0.0"}},"toolsListResult":{"tools":[{"name":"add","description":"Add two numbers","inputSchema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"a":{"type":"number"},"b":{"type":"number"}},"required":["a","b"],"additionalProperties":{}},"execution":{"taskSupport":"forbidden"}}]}}}'
+category = "typescript-differs"
+reason = "In-process MCP servers: Python and Rust register them in --mcp-config as `{type: sdk}`; TypeScript names them in the initialize request (`sdkMcpServers`) with precomputed answers (`sdkMcpServerManifests`) and puts nothing on the command line. Row MC70 (R3d) keeps Python's registration."
+rows = ["MC70"]
+
+[wire.ts-sdk-servers-in-initialize-initialize-request-sdkmcpservermanifests-3]
+case = "mcp-tool-content"
+location = "frame control_request:initialize /request/sdkMcpServerManifests"
+typescript = '{"calc":{"initializeResult":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"calc","version":"2.0.0"}},"toolsListResult":{"tools":[{"name":"look","description":"Returns every kind of content","inputSchema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"b":{"type":"string","description":"second"},"a":{"type":"number"}},"required":["b"],"additionalProperties":false},"annotations":{"title":"Looker","readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"execution":{"taskSupport":"forbidden"}},{"name":"broken","description":"Raises","inputSchema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{},"additionalProperties":{}},"execution":{"taskSupport":"forbidden"}},{"name":"empty","description":"","inputSchema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{},"additionalProperties":{}},"execution":{"taskSupport":"forbidden"}}]}}}'
+category = "typescript-differs"
+reason = "In-process MCP servers: Python and Rust register them in --mcp-config as `{type: sdk}`; TypeScript names them in the initialize request (`sdkMcpServers`) with precomputed answers (`sdkMcpServerManifests`) and puts nothing on the command line. Row MC70 (R3d) keeps Python's registration."
+rows = ["MC70"]
+
+[wire.ts-sdk-servers-in-initialize-initialize-request-sdkmcpservermanifests-4]
+case = "mcp-tools-list"
+location = "frame control_request:initialize /request/sdkMcpServerManifests"
+typescript = '{"calc":{"initializeResult":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"calc","version":"2.0.0"}},"toolsListResult":{"tools":[{"name":"add","description":"Add two numbers","inputSchema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"a":{"type":"number"},"b":{"type":"number"}},"required":["a","b"],"additionalProperties":{}},"annotations":{"title":"Adder","readOnlyHint":true,"idempotentHint":true},"execution":{"taskSupport":"forbidden"}},{"name":"fail","description":"Always fails","inputSchema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{},"additionalProperties":{}},"execution":{"taskSupport":"forbidden"}},{"name":"bare","description":"","inputSchema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{},"additionalProperties":{}},"annotations":{},"execution":{"taskSupport":"forbidden"}}]}}}'
+category = "typescript-differs"
+reason = "In-process MCP servers: Python and Rust register them in --mcp-config as `{type: sdk}`; TypeScript names them in the initialize request (`sdkMcpServers`) with precomputed answers (`sdkMcpServerManifests`) and puts nothing on the command line. Row MC70 (R3d) keeps Python's registration."
+rows = ["MC70"]
+
+[wire.ts-list-changed-mcp-1-result-capabilities-tools-listchanged]
+case = "*"
+location = "frame control_response:mcp-1 /response/response/mcp_response/result/capabilities/tools/listChanged"
+python = 'false'
+rust = 'false'
+typescript = 'true'
+category = "typescript-differs"
+reason = "In-process server capabilities: TypeScript answers `tools.listChanged: true`, Python and Rust `false`. Row MC38 (R3d) keeps Python's answer."
+rows = ["MC38"]
+
+[wire.ts-list-changed-mcp-4-result-capabilities-tools-listchanged]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-4 /response/response/mcp_response/result/capabilities/tools/listChanged"
+python = 'false'
+rust = 'false'
+typescript = 'true'
+category = "typescript-differs"
+reason = "In-process server capabilities: TypeScript answers `tools.listChanged: true`, Python and Rust `false`. Row MC38 (R3d) keeps Python's answer."
+rows = ["MC38"]
+
+[wire.ts-list-changed-mcp-5-result-capabilities-tools-listchanged]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-5 /response/response/mcp_response/result/capabilities/tools/listChanged"
+python = 'false'
+rust = 'false'
+typescript = 'true'
+category = "typescript-differs"
+reason = "In-process server capabilities: TypeScript answers `tools.listChanged: true`, Python and Rust `false`. Row MC38 (R3d) keeps Python's answer."
+rows = ["MC38"]
+
+[wire.ts-tool-execution-mcp-2-result-tools-0-execution]
+case = "*"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/0/execution"
+typescript = '{"taskSupport":"forbidden"}'
+category = "typescript-differs"
+reason = "TypeScript's tools/list adds `execution: {taskSupport: \"forbidden\"}` to each tool; Python and Rust list the tool as declared. Row MC3 (R3d) keeps Python's answer."
+rows = ["MC3"]
+
+[wire.ts-tool-execution-mcp-2-result-tools-1-execution]
+case = "*"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/1/execution"
+typescript = '{"taskSupport":"forbidden"}'
+category = "typescript-differs"
+reason = "TypeScript's tools/list adds `execution: {taskSupport: \"forbidden\"}` to each tool; Python and Rust list the tool as declared. Row MC3 (R3d) keeps Python's answer."
+rows = ["MC3"]
+
+[wire.ts-tool-execution-mcp-2-result-tools-2-execution]
+case = "*"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/2/execution"
+typescript = '{"taskSupport":"forbidden"}'
+category = "typescript-differs"
+reason = "TypeScript's tools/list adds `execution: {taskSupport: \"forbidden\"}` to each tool; Python and Rust list the tool as declared. Row MC3 (R3d) keeps Python's answer."
+rows = ["MC3"]
+
+[wire.ts-input-schema-draft-mcp-2-result-tools-0-inputschema-schema]
+case = "*"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/0/inputSchema/$schema"
+typescript = '"http://json-schema.org/draft-07/schema#"'
+category = "typescript-differs"
+reason = "TypeScript's tools/list adds `$schema` (draft-07), which Zod writes, to every input schema; Python and Rust send the schema the program gave. Row MC2 (R3b) keeps the schema as supplied."
+rows = ["MC2"]
+
+[wire.ts-input-schema-draft-mcp-2-result-tools-1-inputschema-schema]
+case = "*"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/1/inputSchema/$schema"
+typescript = '"http://json-schema.org/draft-07/schema#"'
+category = "typescript-differs"
+reason = "TypeScript's tools/list adds `$schema` (draft-07), which Zod writes, to every input schema; Python and Rust send the schema the program gave. Row MC2 (R3b) keeps the schema as supplied."
+rows = ["MC2"]
+
+[wire.ts-input-schema-draft-mcp-2-result-tools-2-inputschema-schema]
+case = "*"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/2/inputSchema/$schema"
+typescript = '"http://json-schema.org/draft-07/schema#"'
+category = "typescript-differs"
+reason = "TypeScript's tools/list adds `$schema` (draft-07), which Zod writes, to every input schema; Python and Rust send the schema the program gave. Row MC2 (R3b) keeps the schema as supplied."
+rows = ["MC2"]
+
+[wire.ts-mcp-key-order-mcp-1-result-key-order]
+case = "*"
+location = "frame control_response:mcp-1 /response/response/mcp_response/result (key order)"
+python = '["capabilities","protocolVersion","serverInfo"]'
+rust = '["capabilities","protocolVersion","serverInfo"]'
+typescript = '["protocolVersion","capabilities","serverInfo"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-1-key-order]
+case = "*"
+location = "frame control_response:mcp-1 /response/response/mcp_response (key order)"
+python = '["jsonrpc","id","result"]'
+rust = '["jsonrpc","id","result"]'
+typescript = '["result","jsonrpc","id"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-16-result-content-0-key-order]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-16 /response/response/mcp_response/result/content/0 (key order)"
+python = '["text","type"]'
+rust = '["text","type"]'
+typescript = '["type","text"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-16-key-order]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-16 /response/response/mcp_response (key order)"
+python = '["jsonrpc","id","result"]'
+rust = '["jsonrpc","id","result"]'
+typescript = '["result","jsonrpc","id"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-2-key-order]
+case = "*"
+location = "frame control_response:mcp-2 /response/response/mcp_response (key order)"
+python = '["jsonrpc","id","result"]'
+rust = '["jsonrpc","id","result"]'
+typescript = '["result","jsonrpc","id"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-4-result-key-order]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-4 /response/response/mcp_response/result (key order)"
+python = '["capabilities","protocolVersion","serverInfo"]'
+rust = '["capabilities","protocolVersion","serverInfo"]'
+typescript = '["protocolVersion","capabilities","serverInfo"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-4-key-order]
+case = "*"
+location = "frame control_response:mcp-4 /response/response/mcp_response (key order)"
+python = '["jsonrpc","id","result"]'
+rust = '["jsonrpc","id","result"]'
+typescript = '["result","jsonrpc","id"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-5-result-key-order]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-5 /response/response/mcp_response/result (key order)"
+python = '["capabilities","protocolVersion","serverInfo"]'
+rust = '["capabilities","protocolVersion","serverInfo"]'
+typescript = '["protocolVersion","capabilities","serverInfo"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-5-key-order]
+case = "*"
+location = "frame control_response:mcp-5 /response/response/mcp_response (key order)"
+python = '["jsonrpc","id","result"]'
+rust = '["jsonrpc","id","result"]'
+typescript = '["result","jsonrpc","id"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-7-key-order]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-7 /response/response/mcp_response (key order)"
+python = '["jsonrpc","id","result"]'
+rust = '["jsonrpc","id","result"]'
+typescript = '["result","jsonrpc","id"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-2-result-tools-0-annotations-key-order]
+case = "mcp-tool-content"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/0/annotations (key order)"
+python = '["destructiveHint","idempotentHint","openWorldHint","readOnlyHint","title"]'
+rust = '["destructiveHint","idempotentHint","openWorldHint","readOnlyHint","title"]'
+typescript = '["title","readOnlyHint","destructiveHint","idempotentHint","openWorldHint"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-2-result-tools-0-inputschema-key-order]
+case = "mcp-tool-content"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/0/inputSchema (key order)"
+python = '["properties","required","type","additionalProperties"]'
+rust = '["properties","required","type","additionalProperties"]'
+typescript = '["type","properties","required","additionalProperties"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-2-result-tools-0-key-order]
+case = "*"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/0 (key order)"
+python = '["annotations","description","inputSchema","name"]'
+rust = '["annotations","description","inputSchema","name"]'
+typescript = '["name","description","inputSchema","annotations"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-2-result-tools-1-inputschema-key-order]
+case = "*"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/1/inputSchema (key order)"
+python = '["properties","type"]'
+rust = '["properties","type"]'
+typescript = '["type","properties"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-2-result-tools-1-key-order]
+case = "*"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/1 (key order)"
+python = '["description","inputSchema","name"]'
+rust = '["description","inputSchema","name"]'
+typescript = '["name","description","inputSchema"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-2-result-tools-2-inputschema-key-order]
+case = "*"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/2/inputSchema (key order)"
+python = '["properties","type"]'
+rust = '["properties","type"]'
+typescript = '["type","properties"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-2-result-tools-2-key-order]
+case = "mcp-tool-content"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/2 (key order)"
+python = '["description","inputSchema","name"]'
+rust = '["description","inputSchema","name"]'
+typescript = '["name","description","inputSchema"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-3-key-order]
+case = "*"
+location = "frame control_response:mcp-3 /response/response/mcp_response (key order)"
+python = '["jsonrpc","id","result"]'
+rust = '["jsonrpc","id","result"]'
+typescript = '["result","jsonrpc","id"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-4-result-content-0-key-order]
+case = "*"
+location = "frame control_response:mcp-4 /response/response/mcp_response/result/content/0 (key order)"
+python = '["text","type"]'
+rust = '["text","type"]'
+typescript = '["type","text"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-2-result-content-0-key-order]
+case = "mcp-tools-call"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/content/0 (key order)"
+python = '["text","type"]'
+rust = '["text","type"]'
+typescript = '["type","text"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-3-result-content-0-key-order]
+case = "mcp-tools-call"
+location = "frame control_response:mcp-3 /response/response/mcp_response/result/content/0 (key order)"
+python = '["text","type"]'
+rust = '["text","type"]'
+typescript = '["type","text"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-5-result-content-0-key-order]
+case = "mcp-tools-call"
+location = "frame control_response:mcp-5 /response/response/mcp_response/result/content/0 (key order)"
+python = '["text","type"]'
+rust = '["text","type"]'
+typescript = '["type","text"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-2-result-tools-0-annotations-key-order-2]
+case = "mcp-tools-list"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/0/annotations (key order)"
+python = '["idempotentHint","readOnlyHint","title"]'
+rust = '["idempotentHint","readOnlyHint","title"]'
+typescript = '["title","readOnlyHint","idempotentHint"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-2-result-tools-0-inputschema-key-order-2]
+case = "mcp-tools-list"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/0/inputSchema (key order)"
+python = '["properties","required","type"]'
+rust = '["properties","required","type"]'
+typescript = '["type","properties","required"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-mcp-key-order-mcp-2-result-tools-2-key-order-2]
+case = "mcp-tools-list"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/2 (key order)"
+python = '["annotations","description","inputSchema","name"]'
+rust = '["annotations","description","inputSchema","name"]'
+typescript = '["name","description","inputSchema","annotations"]'
+category = "typescript-differs"
+reason = "Key order inside an MCP answer: TypeScript writes `result` first, a tool's `name` first, annotations as given; Python and Rust write their own order. The CLI reads JSON-RPC by key; row MC4 is out of score (R4)."
+rows = ["MC4"]
+
+[wire.ts-notification-id-mcp-2-id]
+case = "mcp-initialize"
+location = "frame control_response:mcp-2 /response/response/mcp_response/id"
+typescript = '0'
+category = "typescript-differs"
+reason = "TypeScript answers an MCP notification with `id: 0`; Python and Rust answer it without an id. Row MC53 (R3d) keeps Python's answer."
+rows = ["MC53"]
+
+[wire.ts-notification-id-mcp-14-id]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-14 /response/response/mcp_response/id"
+typescript = '0'
+category = "typescript-differs"
+reason = "TypeScript answers an MCP notification with `id: 0`; Python and Rust answer it without an id. Row MC53 (R3d) keeps Python's answer."
+rows = ["MC53"]
+
+[wire.ts-notification-id-mcp-15-id]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-15 /response/response/mcp_response/id"
+typescript = '0'
+category = "typescript-differs"
+reason = "TypeScript answers an MCP notification with `id: 0`; Python and Rust answer it without an id. Row MC53 (R3d) keeps Python's answer."
+rows = ["MC53"]
+
+[wire.ts-notification-id-mcp-6-id]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-6 /response/response/mcp_response/id"
+typescript = '0'
+category = "typescript-differs"
+reason = "TypeScript answers an MCP notification with `id: 0`; Python and Rust answer it without an id. Row MC53 (R3d) keeps Python's answer."
+rows = ["MC53"]
+
+[wire.ts-invalid-params-mcp-10-error-data]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-10 /response/response/mcp_response/error/data"
+python = '"notifications/initialized"'
+rust = '"notifications/initialized"'
+category = "typescript-differs"
+reason = "Malformed MCP params or an unserved method: TypeScript answers with Zod's issue list (-32603) or without `data`; Python and Rust answer -32602 \"Invalid request parameters\", with the method as `data` for an unserved one. Row MC48 (R3d) keeps Python's answer."
+rows = ["MC48"]
+
+[wire.ts-invalid-params-mcp-11-error-code]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-11 /response/response/mcp_response/error/code"
+python = '-32602'
+rust = '-32602'
+typescript = '-32603'
+category = "typescript-differs"
+reason = "Malformed MCP params or an unserved method: TypeScript answers with Zod's issue list (-32603) or without `data`; Python and Rust answer -32602 \"Invalid request parameters\", with the method as `data` for an unserved one. Row MC26 (R3b) keeps Python's answer."
+rows = ["MC26"]
+
+[wire.ts-invalid-params-mcp-11-error-data]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-11 /response/response/mcp_response/error/data"
+python = '""'
+rust = '""'
+category = "typescript-differs"
+reason = "Malformed MCP params or an unserved method: TypeScript answers with Zod's issue list (-32603) or without `data`; Python and Rust answer -32602 \"Invalid request parameters\", with the method as `data` for an unserved one. Row MC26 (R3b) keeps Python's answer."
+rows = ["MC26"]
+
+[wire.ts-invalid-params-mcp-11-error-message]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-11 /response/response/mcp_response/error/message"
+python = '"Invalid request parameters"'
+rust = '"Invalid request parameters"'
+typescript = '"[\n  {\n    \"expected\": \"record\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"params\",\n      \"arguments\"\n    ],\n    \"message\": \"Invalid input: expected record, received string\"\n  }\n]"'
+category = "typescript-differs"
+reason = "Malformed MCP params or an unserved method: TypeScript answers with Zod's issue list (-32603) or without `data`; Python and Rust answer -32602 \"Invalid request parameters\", with the method as `data` for an unserved one. Row MC26 (R3b) keeps Python's answer."
+rows = ["MC26"]
+
+[wire.ts-invalid-params-mcp-12-error-code]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-12 /response/response/mcp_response/error/code"
+python = '-32602'
+rust = '-32602'
+typescript = '-32603'
+category = "typescript-differs"
+reason = "Malformed MCP params or an unserved method: TypeScript answers with Zod's issue list (-32603) or without `data`; Python and Rust answer -32602 \"Invalid request parameters\", with the method as `data` for an unserved one. Row MC52 (R3d) keeps Python's answer."
+rows = ["MC52"]
+
+[wire.ts-invalid-params-mcp-12-error-data]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-12 /response/response/mcp_response/error/data"
+python = '""'
+rust = '""'
+category = "typescript-differs"
+reason = "Malformed MCP params or an unserved method: TypeScript answers with Zod's issue list (-32603) or without `data`; Python and Rust answer -32602 \"Invalid request parameters\", with the method as `data` for an unserved one. Row MC52 (R3d) keeps Python's answer."
+rows = ["MC52"]
+
+[wire.ts-invalid-params-mcp-12-error-message]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-12 /response/response/mcp_response/error/message"
+python = '"Invalid request parameters"'
+rust = '"Invalid request parameters"'
+typescript = '"[\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"params\",\n      \"name\"\n    ],\n    \"message\": \"Invalid input: expected string, received undefined\"\n  }\n]"'
+category = "typescript-differs"
+reason = "Malformed MCP params or an unserved method: TypeScript answers with Zod's issue list (-32603) or without `data`; Python and Rust answer -32602 \"Invalid request parameters\", with the method as `data` for an unserved one. Row MC52 (R3d) keeps Python's answer."
+rows = ["MC52"]
+
+[wire.ts-invalid-params-mcp-13-error-code]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-13 /response/response/mcp_response/error/code"
+python = '-32602'
+rust = '-32602'
+typescript = '-32603'
+category = "typescript-differs"
+reason = "Malformed MCP params or an unserved method: TypeScript answers with Zod's issue list (-32603) or without `data`; Python and Rust answer -32602 \"Invalid request parameters\", with the method as `data` for an unserved one. Row MC52 (R3d) keeps Python's answer."
+rows = ["MC52"]
+
+[wire.ts-invalid-params-mcp-13-error-data]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-13 /response/response/mcp_response/error/data"
+python = '""'
+rust = '""'
+category = "typescript-differs"
+reason = "Malformed MCP params or an unserved method: TypeScript answers with Zod's issue list (-32603) or without `data`; Python and Rust answer -32602 \"Invalid request parameters\", with the method as `data` for an unserved one. Row MC52 (R3d) keeps Python's answer."
+rows = ["MC52"]
+
+[wire.ts-invalid-params-mcp-13-error-message]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-13 /response/response/mcp_response/error/message"
+python = '"Invalid request parameters"'
+rust = '"Invalid request parameters"'
+typescript = '"[\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"params\",\n      \"cursor\"\n    ],\n    \"message\": \"Invalid input: expected string, received number\"\n  }\n]"'
+category = "typescript-differs"
+reason = "Malformed MCP params or an unserved method: TypeScript answers with Zod's issue list (-32603) or without `data`; Python and Rust answer -32602 \"Invalid request parameters\", with the method as `data` for an unserved one. Row MC52 (R3d) keeps Python's answer."
+rows = ["MC52"]
+
+[wire.ts-invalid-params-mcp-17-error-data]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-17 /response/response/mcp_response/error/data"
+python = '"prompts/list"'
+rust = '"prompts/list"'
+category = "typescript-differs"
+reason = "Malformed MCP params or an unserved method: TypeScript answers with Zod's issue list (-32603) or without `data`; Python and Rust answer -32602 \"Invalid request parameters\", with the method as `data` for an unserved one. Row MC48 (R3d) keeps Python's answer."
+rows = ["MC48"]
+
+[wire.ts-invalid-params-mcp-3-error-code]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-3 /response/response/mcp_response/error/code"
+python = '-32602'
+rust = '-32602'
+typescript = '-32603'
+category = "typescript-differs"
+reason = "Malformed MCP params or an unserved method: TypeScript answers with Zod's issue list (-32603) or without `data`; Python and Rust answer -32602 \"Invalid request parameters\", with the method as `data` for an unserved one. Row MC44 (R3d) keeps Python's answer."
+rows = ["MC44"]
+
+[wire.ts-invalid-params-mcp-3-error-data]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-3 /response/response/mcp_response/error/data"
+python = '""'
+rust = '""'
+category = "typescript-differs"
+reason = "Malformed MCP params or an unserved method: TypeScript answers with Zod's issue list (-32603) or without `data`; Python and Rust answer -32602 \"Invalid request parameters\", with the method as `data` for an unserved one. Row MC44 (R3d) keeps Python's answer."
+rows = ["MC44"]
+
+[wire.ts-invalid-params-mcp-3-error-message]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-3 /response/response/mcp_response/error/message"
+python = '"Invalid request parameters"'
+rust = '"Invalid request parameters"'
+typescript = '"[\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"params\",\n      \"protocolVersion\"\n    ],\n    \"message\": \"Invalid input: expected string, received number\"\n  }\n]"'
+category = "typescript-differs"
+reason = "Malformed MCP params or an unserved method: TypeScript answers with Zod's issue list (-32603) or without `data`; Python and Rust answer -32602 \"Invalid request parameters\", with the method as `data` for an unserved one. Row MC44 (R3d) keeps Python's answer."
+rows = ["MC44"]
+
+[wire.ts-invalid-params-mcp-8-error-data]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-8 /response/response/mcp_response/error/data"
+python = '"no/such"'
+rust = '"no/such"'
+category = "typescript-differs"
+reason = "Malformed MCP params or an unserved method: TypeScript answers with Zod's issue list (-32603) or without `data`; Python and Rust answer -32602 \"Invalid request parameters\", with the method as `data` for an unserved one. Row MC48 (R3d) keeps Python's answer."
+rows = ["MC48"]
+
+[wire.ts-invalid-params-mcp-9-error-data]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-9 /response/response/mcp_response/error/data"
+python = '"resources/list"'
+rust = '"resources/list"'
+category = "typescript-differs"
+reason = "Malformed MCP params or an unserved method: TypeScript answers with Zod's issue list (-32603) or without `data`; Python and Rust answer -32602 \"Invalid request parameters\", with the method as `data` for an unserved one. Row MC48 (R3d) keeps Python's answer."
+rows = ["MC48"]
+
+[wire.ts-tools-list-before-initialize-mcp-1-error]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-1 /response/response/mcp_response/error"
+python = '{"code":-32602,"message":"Invalid request parameters","data":""}'
+rust = '{"code":-32602,"message":"Invalid request parameters","data":""}'
+category = "typescript-differs"
+reason = "tools/list before initialize: TypeScript serves it, Python and Rust refuse it (-32602). Row MC46 (R3b) is a gap: US-131 makes Rust serve a request the CLI sent and rewrites this entry."
+rows = ["MC46"]
+
+[wire.ts-tools-list-before-initialize-mcp-1-result]
+case = "mcp-protocol-edges"
+location = "frame control_response:mcp-1 /response/response/mcp_response/result"
+typescript = '{"tools":[{"name":"add","description":"Add two numbers","inputSchema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"a":{"type":"number"},"b":{"type":"number"}},"required":["a","b"],"additionalProperties":{}},"execution":{"taskSupport":"forbidden"}}]}'
+category = "typescript-differs"
+reason = "tools/list before initialize: TypeScript serves it, Python and Rust refuse it (-32602). Row MC46 (R3b) is a gap: US-131 makes Rust serve a request the CLI sent and rewrites this entry."
+rows = ["MC46"]
+
+[wire.ts-tool-content-blocks-mcp-3-result-content]
+case = "mcp-tool-content"
+location = "frame control_response:mcp-3 /response/response/mcp_response/result/content"
+python = '[{"text":"plain","type":"text"},{"data":"aGk=","mimeType":"image/png","type":"image"},{"text":"doc\nfile:///doc\na document","type":"text"},{"text":"inline text","type":"text"}]'
+rust = '[{"text":"plain","type":"text"},{"data":"aGk=","mimeType":"image/png","type":"image"},{"text":"doc\nfile:///doc\na document","type":"text"},{"text":"inline text","type":"text"}]'
+typescript = '[{"type":"text","text":"plain"},{"type":"image","data":"aGk=","mimeType":"image/png"},{"name":"doc","uri":"file:///doc","description":"a document","type":"resource_link"},{"type":"resource","resource":{"uri":"file:///t","mimeType":"text/plain","text":"inline text"}},{"type":"resource","resource":{"uri":"file:///b","mimeType":"application/octet-stream","blob":"AAEC"}}]'
+category = "typescript-differs"
+reason = "Tool result content: Python and Rust turn a resource_link and an embedded text resource into text and drop a blob resource; TypeScript passes every MCP block through. Rows MC30 to MC32 (R3b) are gaps: US-127 makes Rust forward the blocks and rewrites this entry."
+rows = ["MC30", "MC31", "MC32"]
+
+[wire.ts-tool-error-text-mcp-5-result-content-0-text]
+case = "mcp-tools-call"
+location = "frame control_response:mcp-5 /response/response/mcp_response/result/content/0/text"
+python = "\"Tool 'missing' not found\""
+rust = "\"Tool 'missing' not found\""
+typescript = '"MCP error -32602: Tool missing not found"'
+category = "typescript-differs"
+reason = "Wording of the unknown-tool error: TypeScript writes `MCP error -32602: Tool missing not found`, Python and Rust `Tool 'missing' not found`. Row MC28 is out of score (R4): wording."
+rows = ["MC28"]
+
+[wire.ts-input-schema-zod-mcp-2-result-tools-0-inputschema-defs]
+case = "mcp-tool-content"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/0/inputSchema/$defs"
+python = '{"z":{}}'
+rust = '{"z":{}}'
+category = "typescript-differs"
+reason = "Input schema details Zod cannot carry: the TypeScript driver must turn the case's JSON Schema into Zod (`z.fromJSONSchema`), which loses `$defs`, gives an open object `additionalProperties: {}` and reorders the keys; Python and Rust send the JSON Schema as given. Row D50 (R3b) keeps the schema as supplied."
+rows = ["D50"]
+
+[wire.ts-input-schema-zod-mcp-2-result-tools-1-inputschema-additionalproperties]
+case = "*"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/1/inputSchema/additionalProperties"
+typescript = '{}'
+category = "typescript-differs"
+reason = "Input schema details Zod cannot carry: the TypeScript driver must turn the case's JSON Schema into Zod (`z.fromJSONSchema`), which loses `$defs`, gives an open object `additionalProperties: {}` and reorders the keys; Python and Rust send the JSON Schema as given. Row D50 (R3b) keeps the schema as supplied."
+rows = ["D50"]
+
+[wire.ts-input-schema-zod-mcp-2-result-tools-2-inputschema-additionalproperties]
+case = "*"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/2/inputSchema/additionalProperties"
+typescript = '{}'
+category = "typescript-differs"
+reason = "Input schema details Zod cannot carry: the TypeScript driver must turn the case's JSON Schema into Zod (`z.fromJSONSchema`), which loses `$defs`, gives an open object `additionalProperties: {}` and reorders the keys; Python and Rust send the JSON Schema as given. Row D50 (R3b) keeps the schema as supplied."
+rows = ["D50"]
+
+[wire.ts-input-schema-zod-mcp-2-result-tools-0-inputschema-additionalproperties]
+case = "mcp-tools-list"
+location = "frame control_response:mcp-2 /response/response/mcp_response/result/tools/0/inputSchema/additionalProperties"
+typescript = '{}'
+category = "typescript-differs"
+reason = "Input schema details Zod cannot carry: the TypeScript driver must turn the case's JSON Schema into Zod (`z.fromJSONSchema`), which loses `$defs`, gives an open object `additionalProperties: {}` and reorders the keys; Python and Rust send the JSON Schema as given. Row D50 (R3b) keeps the schema as supplied."
+rows = ["D50"]
+
+[observed.ts-session-key-store-append-0-key-projectkey]
+case = "*"
+location = "journal store_append[0] /key/projectKey"
+typescript = '"-work-app"'
+category = "typescript-differs"
+reason = "The session store key: TypeScript hands `{projectKey, sessionId}`, Python and Rust `{project_key, session_id}`, the same fields under each language's names. Row D42 is out of score (R4)."
+rows = ["D42"]
+
+[observed.ts-session-key-store-append-0-key-project-key]
+case = "*"
+location = "journal store_append[0] /key/project_key"
+python = '"-work-app"'
+rust = '"-work-app"'
+category = "typescript-differs"
+reason = "The session store key: TypeScript hands `{projectKey, sessionId}`, Python and Rust `{project_key, session_id}`, the same fields under each language's names. Row D42 is out of score (R4)."
+rows = ["D42"]
+
+[observed.ts-session-key-store-append-0-key-sessionid]
+case = "*"
+location = "journal store_append[0] /key/sessionId"
+typescript = '"sess-1"'
+category = "typescript-differs"
+reason = "The session store key: TypeScript hands `{projectKey, sessionId}`, Python and Rust `{project_key, session_id}`, the same fields under each language's names. Row D42 is out of score (R4)."
+rows = ["D42"]
+
+[observed.ts-session-key-store-append-0-key-session-id]
+case = "*"
+location = "journal store_append[0] /key/session_id"
+python = '"sess-1"'
+rust = '"sess-1"'
+category = "typescript-differs"
+reason = "The session store key: TypeScript hands `{projectKey, sessionId}`, Python and Rust `{project_key, session_id}`, the same fields under each language's names. Row D42 is out of score (R4)."
+rows = ["D42"]
+
+[observed.ts-session-key-store-append-1-key-projectkey]
+case = "*"
+location = "journal store_append[1] /key/projectKey"
+typescript = '"-work-app"'
+category = "typescript-differs"
+reason = "The session store key: TypeScript hands `{projectKey, sessionId}`, Python and Rust `{project_key, session_id}`, the same fields under each language's names. Row D42 is out of score (R4)."
+rows = ["D42"]
+
+[observed.ts-session-key-store-append-1-key-project-key]
+case = "*"
+location = "journal store_append[1] /key/project_key"
+python = '"-work-app"'
+rust = '"-work-app"'
+category = "typescript-differs"
+reason = "The session store key: TypeScript hands `{projectKey, sessionId}`, Python and Rust `{project_key, session_id}`, the same fields under each language's names. Row D42 is out of score (R4)."
+rows = ["D42"]
+
+[observed.ts-session-key-store-append-1-key-sessionid]
+case = "*"
+location = "journal store_append[1] /key/sessionId"
+typescript = '"sess-1"'
+category = "typescript-differs"
+reason = "The session store key: TypeScript hands `{projectKey, sessionId}`, Python and Rust `{project_key, session_id}`, the same fields under each language's names. Row D42 is out of score (R4)."
+rows = ["D42"]
+
+[observed.ts-session-key-store-append-1-key-session-id]
+case = "*"
+location = "journal store_append[1] /key/session_id"
+python = '"sess-1"'
+rust = '"sess-1"'
+category = "typescript-differs"
+reason = "The session store key: TypeScript hands `{projectKey, sessionId}`, Python and Rust `{project_key, session_id}`, the same fields under each language's names. Row D42 is out of score (R4)."
+rows = ["D42"]
+
+[observed.ts-rewind-result-call-6-result]
+case = "client-every-step"
+location = "journal call[6] /result"
+typescript = '{}'
+category = "typescript-differs"
+reason = "rewind_files: TypeScript returns the CLI's answer (`RewindFilesResult`), Python and Rust return nothing. Row CT86 (R5) is a gap: US-162 gives Rust the result and rewrites this entry."
+rows = ["CT86"]
+
+[observed.ts-control-error-kind-call-3-error-kind]
+case = "control-error-raised"
+location = "journal call[3] /error/kind"
+python = '"control"'
+rust = '"control"'
+typescript = '"ts:Error"'
+category = "typescript-differs"
+reason = "A control error answer: TypeScript throws a plain `Error`, Python and Rust raise their control error. Row TY33 is out of score (R4): error types."
+rows = ["TY33"]
+
+[observed.ts-stderr-chunks-stderr-0-line]
+case = "every-other-cli-option"
+location = "journal stderr[0] /line"
+python = '"Loading plugins"'
+rust = '"Loading plugins"'
+typescript = '"Loading plugins\nwarning: plugin x is outdated  \n\n"'
+category = "typescript-differs"
+reason = "The stderr callback: TypeScript hands each chunk as read (several lines, trailing spaces and blank lines kept), Python and Rust one trimmed line per call. Row TR72 (R3b) is a gap: US-106 moves Rust to the chunk as read and rewrites this entry."
+rows = ["TR72"]
+
+[observed.ts-stderr-chunks-stderr-1]
+case = "every-other-cli-option"
+location = "journal stderr[1]"
+python = '{"line":"warning: plugin x is outdated"}'
+rust = '{"line":"warning: plugin x is outdated"}'
+category = "typescript-differs"
+reason = "The stderr callback: TypeScript hands each chunk as read (several lines, trailing spaces and blank lines kept), Python and Rust one trimmed line per call. Row TR72 (R3b) is a gap: US-106 moves Rust to the chunk as read and rewrites this entry."
+rows = ["TR72"]

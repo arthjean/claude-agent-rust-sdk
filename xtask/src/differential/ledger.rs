@@ -17,14 +17,29 @@
 //! - `location`: one location, as `compare` writes it.
 //! - `python`, `rust`: the value on each side, as JSON text; a missing key
 //!   means that side sent nothing there.
-//! - `category`: one of [`CATEGORIES`].
+//! - `typescript`: the value the TypeScript SDK sends there, as JSON text;
+//!   a missing key means TypeScript sent nothing there. Only a run with
+//!   `--typescript` reads it.
+//! - `category`: one of [`CATEGORIES`]. A `typescript-differs` entry
+//!   records a location where Rust and Python agree and TypeScript does
+//!   not, so its `python` and `rust` agree, its `typescript` differs, and
+//!   its `rows` may not be empty.
 //! - `reason`: why the difference is accepted.
+//! - `rows`: optional, the ids of the `parity/behaviors.toml` rows the
+//!   entry records; `parity-check` fails on an id that names no row, and
+//!   requires category `rust-floor` and a `reason` citing `R0` exactly
+//!   when one of them is ruled R0.
 //! - `ref`: for a `python-defect`, the upstream line at fault as
 //!   `path:line` or `path:first-last`, relative to the upstream checkout at
 //!   the pinned commit.
 //!
 //! An entry matches a difference when the case, the location, and both
-//! values agree. An entry that matches nothing in a full run is stale.
+//! values agree; in a three-way run (`--typescript`), the TypeScript value
+//! must agree too, except in a case marked `typescript_unsupported`, which
+//! only Python and Rust play. An entry that matches nothing in a full run
+//! is stale; a run without TypeScript does not judge the entries whose
+//! Python and Rust values agree, which only a three-way difference can
+//! match.
 //!
 //! The `[observed]` table has the same shape and excuses a difference in
 //! what the application observed, found by comparing the journals of the
@@ -35,7 +50,8 @@
 //! a literal, so no release has to edit the ledger: [`CRATE_VERSION`]
 //! stands for the workspace version of the root `Cargo.toml`, and
 //! [`UPSTREAM_VERSION`] for the version of the upstream checkout's
-//! `pyproject.toml`. Tokens are replaced in the whole file before it is
+//! `pyproject.toml`, and [`TYPESCRIPT_VERSION`] for the TypeScript SDK the
+//! harness drives (`typescript::TS_SDK_VERSION`). Tokens are replaced in the whole file before it is
 //! parsed, and the comparison and the parity page both see the replaced
 //! text.
 //!
@@ -74,13 +90,19 @@ use super::compare::{Difference, same};
 
 /// The categories of a difference, in the order `docs/parity.md` shows
 /// them.
-pub const CATEGORIES: [&str; 5] = [
+pub const CATEGORIES: [&str; 7] = [
     "deliberate",
     "rust-follows-cli",
     "rust-more-robust",
     "rust-stricter",
+    "rust-floor",
     "python-defect",
+    "typescript-differs",
 ];
+
+/// The category of a location where Rust and Python agree and TypeScript
+/// differs.
+pub const TYPESCRIPT_DIFFERS: &str = "typescript-differs";
 const LOCATION_KINDS: [&str; 6] = ["processes", "cwd", "env ", "arg ", "frame ", "frames"];
 
 #[derive(Debug, Deserialize)]
@@ -108,6 +130,8 @@ struct RawBehavior {
     category: String,
     reason: String,
     test: String,
+    #[serde(default)]
+    rows: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -137,6 +161,8 @@ pub struct Behavior {
     pub reason: String,
     /// The Rust test that shows the Rust behavior.
     pub test: String,
+    /// The rows of `parity/behaviors.toml` the entry records.
+    pub rows: Vec<String>,
 }
 
 /// A divergence of the audit not yet reviewed.
@@ -155,11 +181,14 @@ struct RawEntry {
     location: String,
     python: Option<String>,
     rust: Option<String>,
+    typescript: Option<String>,
     category: String,
     reason: String,
     #[serde(rename = "ref")]
     reference: Option<String>,
     anchor: Option<String>,
+    #[serde(default)]
+    rows: Vec<String>,
 }
 
 /// One reviewed difference.
@@ -177,12 +206,16 @@ pub struct Entry {
     pub python: Option<Value>,
     /// Value on the Rust side, `None` when absent.
     pub rust: Option<Value>,
+    /// Value on the TypeScript side, `None` when absent.
+    pub typescript: Option<Value>,
     /// Category of the difference.
     pub category: String,
     /// Why the difference is accepted.
     pub reason: String,
     /// The upstream line at fault, for a `python-defect`.
     pub reference: Option<String>,
+    /// The rows of `parity/behaviors.toml` the entry records.
+    pub rows: Vec<String>,
 }
 
 impl Entry {
@@ -191,18 +224,32 @@ impl Entry {
         format!("{}.{}", self.table, self.id)
     }
 
-    /// Whether the entry excuses this difference of this case.
-    pub fn matches(&self, case: &str, difference: &Difference) -> bool {
-        let value_matches =
-            |expected: &Option<Value>, actual: &Option<Value>| match (expected, actual) {
-                (None, None) => true,
-                (Some(expected), Some(actual)) => same(expected, actual),
-                _ => false,
-            };
+    /// Whether the entry excuses this difference of this case: on the
+    /// Python and Rust values, and on the TypeScript value too when
+    /// `three_way`.
+    pub fn matches(&self, case: &str, difference: &Difference, three_way: bool) -> bool {
         (self.case == "*" || self.case == case)
             && self.location == difference.location
-            && value_matches(&self.python, &difference.python)
-            && value_matches(&self.rust, &difference.rust)
+            && agree(self.python.as_ref(), difference.python.as_ref())
+            && agree(self.rust.as_ref(), difference.rust.as_ref())
+            && (!three_way || agree(self.typescript.as_ref(), difference.typescript.as_ref()))
+    }
+
+    /// Whether only a three-way difference can match the entry: its Python
+    /// and Rust values agree, so a run without TypeScript sees no
+    /// difference there.
+    pub fn needs_typescript(&self) -> bool {
+        agree(self.python.as_ref(), self.rust.as_ref())
+    }
+}
+
+/// Whether two values of a side agree: both absent, or equal as the CLI
+/// reads them.
+fn agree(left: Option<&Value>, right: Option<&Value>) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => same(left, right),
+        _ => false,
     }
 }
 
@@ -261,9 +308,36 @@ fn difference_entry(
     }
     let python = json_value(&key, "python", entry.python.as_ref())?;
     let rust = json_value(&key, "rust", entry.rust.as_ref())?;
-    if python.is_none() && rust.is_none() {
+    let typescript = json_value(&key, "typescript", entry.typescript.as_ref())?;
+    if python.is_none() && rust.is_none() && typescript.is_none() {
         return Err(format!(
-            "{key}: at least one of `python` and `rust` must be set"
+            "{key}: at least one of `python`, `rust` and `typescript` must be set"
+        ));
+    }
+    if entry.category == TYPESCRIPT_DIFFERS {
+        if entry.rows.is_empty() {
+            return Err(format!(
+                "{key}: a typescript-differs entry must name in `rows` the row of \
+                 parity/behaviors.toml that decides it"
+            ));
+        }
+        if !agree(python.as_ref(), rust.as_ref()) {
+            return Err(format!(
+                "{key}: a typescript-differs entry records a location where Rust and Python \
+                 agree, but its `python` and `rust` differ"
+            ));
+        }
+        if agree(python.as_ref(), typescript.as_ref()) {
+            return Err(format!(
+                "{key}: a typescript-differs entry records a location where TypeScript \
+                 differs, but its `typescript` agrees with `python` and `rust`"
+            ));
+        }
+    } else if agree(python.as_ref(), rust.as_ref()) {
+        return Err(format!(
+            "{key}: `python` and `rust` agree, so the entry records a TypeScript difference \
+             and its category is typescript-differs, not {}",
+            entry.category
         ));
     }
     if entry.category == "python-defect" && entry.reference.is_none() {
@@ -282,9 +356,11 @@ fn difference_entry(
         location: entry.location,
         python,
         rust,
+        typescript,
         category: entry.category,
         reason: entry.reason,
         reference: entry.reference,
+        rows: entry.rows,
     })
 }
 
@@ -384,6 +460,7 @@ fn behavior_entry(id: String, entry: RawBehavior, upstream: &Path) -> Result<Beh
         category: entry.category,
         reason: entry.reason,
         test: entry.test,
+        rows: entry.rows,
     })
 }
 
@@ -424,6 +501,8 @@ pub fn parse(text: &str, upstream: &Path) -> Result<Ledger, String> {
 pub const CRATE_VERSION: &str = "{crate_version}";
 /// The token for the version of the upstream package.
 pub const UPSTREAM_VERSION: &str = "{upstream_version}";
+/// The token for the version of the TypeScript SDK the harness drives.
+pub const TYPESCRIPT_VERSION: &str = "{typescript_version}";
 
 /// The `[workspace.package]` version of the manifest at `root`.
 pub fn crate_version(root: &Path) -> Result<String, String> {
@@ -467,6 +546,7 @@ pub fn resolve_tokens(text: &str, upstream: &Path, root: &Path) -> Result<String
             .ok_or_else(|| format!("no `version = ...` line in {}", manifest.display()))?;
         text = text.replace(UPSTREAM_VERSION, &version);
     }
+    text = text.replace(TYPESCRIPT_VERSION, super::typescript::TS_SDK_VERSION);
     Ok(text)
 }
 
@@ -556,36 +636,38 @@ mod tests {
             location: "env CLAUDE_CODE_ENTRYPOINT".to_owned(),
             python: Some(json!("sdk-py")),
             rust: Some(json!("sdk-rs")),
+            typescript: None,
         };
         let label_entry = ledger
             .entries
             .iter()
             .find(|entry| entry.id == "label")
             .unwrap();
-        assert!(label_entry.matches("any", &label));
+        assert!(label_entry.matches("any", &label, false));
         let other_value = Difference {
             rust: Some(json!("sdk-ts")),
             ..label.clone()
         };
-        assert!(!label_entry.matches("any", &other_value));
+        assert!(!label_entry.matches("any", &other_value, false));
 
         let hooks = Difference {
             location: "frame control_request:initialize /request/hooks".to_owned(),
             python: Some(json!(null)),
             rust: None,
+            typescript: None,
         };
         let hooks_entry = ledger
             .entries
             .iter()
             .find(|entry| entry.id == "only-python")
             .unwrap();
-        assert!(hooks_entry.matches("default", &hooks));
-        assert!(!hooks_entry.matches("other", &hooks));
+        assert!(hooks_entry.matches("default", &hooks, false));
+        assert!(!hooks_entry.matches("other", &hooks, false));
         let both_null = Difference {
             rust: Some(json!(null)),
             ..hooks
         };
-        assert!(!hooks_entry.matches("default", &both_null));
+        assert!(!hooks_entry.matches("default", &both_null, false));
     }
 
     #[test]

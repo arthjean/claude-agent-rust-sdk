@@ -1,6 +1,7 @@
 {
   "name": "mcp-cancel",
   "description": "The CLI cancels a running in-process tool call with notifications/cancelled: the call is answered with the cancellation error.",
+  "typescript_unsupported": "TypeScript never answers a tool call the CLI cancels (row MC61).",
   "scenario": {
     "steps": [
       {

@@ -1,0 +1,9 @@
+{
+  "name": "claude-agent-rust-sdk-parity-drivers",
+  "private": true,
+  "description": "The TypeScript SDK the differential harness drives, pinned with integrity hashes.",
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.335",
+    "zod": "4.6.7"
+  }
+}

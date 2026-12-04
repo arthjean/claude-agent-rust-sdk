@@ -43,7 +43,7 @@ const SYSTEM_VARIABLES: [&str; 8] = [
 /// How to start one side's driver.
 #[derive(Debug, Clone)]
 pub struct Driver {
-    /// `python` or `rust`.
+    /// `python`, `typescript` or `rust`.
     pub side: &'static str,
     /// Program to run.
     pub program: PathBuf,

@@ -1026,6 +1026,8 @@ fn ci_checks_the_parity_ledgers_on_every_pull_request() {
     assert!(compact(&workflow).starts_with("name: CI on: pull_request: push:"));
     let job = ci_job(&workflow, "parity");
     assert!(job.contains("run: cargo xtask parity-check --deny-pending"));
+    assert!(job.contains("run: cargo xtask parity-score"), "{job}");
+    assert!(!job.contains("parity-score --deny-gaps"), "{job}");
     assert!(job.contains("submodules: true"));
     assert!(job.contains("os: [ubuntu-latest, macos-latest, windows-latest]"));
     assert!(!job.contains("if:"), "{job}");
@@ -1041,9 +1043,13 @@ fn ci_runs_the_differential_harness_on_every_pull_request_without_secrets() {
         "permissions: contents: read",
         "uses: actions/setup-python@",
         "python-version: \"3.13\"",
+        "uses: actions/setup-node@",
+        "node-version: \"26.14.0\"",
+        "cache: npm cache-dependency-path: parity/drivers/package-lock.json",
+        "run: cargo xtask parity-fetch",
         "run: cargo xtask parity-diff --check-requirements",
         "pip install --require-hashes --no-deps -r parity/requirements.txt",
-        "run: cargo xtask parity-diff env: PARITY_PYTHON:",
+        "run: cargo xtask parity-diff --typescript env: PARITY_PYTHON:",
         "run: cargo xtask parity-diff --coverage",
     ] {
         assert!(job.contains(step), "{step}: {job}");
@@ -1055,6 +1061,7 @@ fn ci_runs_the_differential_harness_on_every_pull_request_without_secrets() {
         !job.contains("pip install claude-agent-sdk") && !job.contains("pip install -e"),
         "{job}"
     );
+    assert!(!job.contains("npm install"), "{job}");
     let coverage = ci_job(&workflow, "coverage");
     assert!(
         coverage.contains("COVERAGE_IGNORE: (crates/fake-claude|crates/parity-driver|xtask)/"),
@@ -1825,12 +1832,120 @@ fn the_cli_is_installed_by_the_reviewed_script_and_never_piped_into_a_shell() {
     assert!(script.contains("checksum mismatch"));
 }
 
+/// The lines of the job `name` of a workflow, as written.
+fn raw_ci_job(workflow: &str, name: &str) -> Vec<String> {
+    workflow
+        .lines()
+        .skip_while(|line| *line != format!("  {name}:"))
+        .skip(1)
+        .take_while(|line| line.is_empty() || line.starts_with("    "))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The reference CLI: the TypeScript SDK `0.3.N` that
+/// `parity/drivers/package.json` requires bundles the CLI `2.1.N`.
+fn reference_cli() -> String {
+    let manifest: serde_json::Value =
+        serde_json::from_str(&read("parity/drivers/package.json")).unwrap();
+    let version = manifest["dependencies"]["@anthropic-ai/claude-agent-sdk"]
+        .as_str()
+        .expect("parity/drivers/package.json requires the TypeScript SDK");
+    let patch = version
+        .strip_prefix("0.3.")
+        .expect("the TypeScript SDK is a 0.3.N release");
+    format!("2.1.{patch}")
+}
+
+/// The `story` of the gap row `id` of `parity/behaviors.toml`, or `None`
+/// when the row is not a gap.
+fn gap_story(ledger: &str, id: &str) -> Option<String> {
+    let header = format!("[behaviors.{id}]\n");
+    let start = ledger.find(&header)? + header.len();
+    let table = ledger[start..].split("\n[").next()?;
+    table
+        .lines()
+        .any(|line| line == "status = \"gap\"")
+        .then_some(())?;
+    table
+        .lines()
+        .find_map(|line| line.strip_prefix("story = \""))
+        .map(|story| story.trim_end_matches('"').to_owned())
+}
+
+/// Each `--skip <test>` of the job must follow a comment that names a gap
+/// row of `parity/behaviors.toml` and that row's story.
+fn offline_skip_problems(job: &[String]) -> Vec<String> {
+    let ledger = read("parity/behaviors.toml");
+    let mut problems = Vec::new();
+    for (index, line) in job.iter().enumerate() {
+        let Some((_, rest)) = line.split_once("--skip ") else {
+            continue;
+        };
+        let test = rest.split_whitespace().next().unwrap_or_default();
+        let comment: Vec<&str> = job[..index]
+            .iter()
+            .rev()
+            .skip_while(|line| !line.trim_start().starts_with('#'))
+            .take_while(|line| line.trim_start().starts_with('#'))
+            .map(String::as_str)
+            .collect();
+        let comment = comment.join(" ");
+        let named = comment
+            .split(|character: char| !character.is_ascii_alphanumeric() && character != '-')
+            .filter(|word| word.len() > 2 && word.as_bytes()[0].is_ascii_uppercase())
+            .any(|word| gap_story(&ledger, word).is_some_and(|story| comment.contains(&story)));
+        if !named {
+            problems.push(format!(
+                "the offline-cli job skips {test} without a comment naming a gap row of \
+                 parity/behaviors.toml and that row's story"
+            ));
+        }
+    }
+    problems
+}
+
+#[test]
+fn a_skip_without_a_comment_naming_a_gap_row_and_its_story_is_refused() {
+    let job = |comment: &str| -> Vec<String> {
+        [
+            comment,
+            "      - name: Offline",
+            "        run: cargo test --test offline_cli -- --ignored --skip some_test",
+        ]
+        .iter()
+        .map(|line| (*line).to_owned())
+        .collect()
+    };
+    assert_eq!(
+        offline_skip_problems(&job("      # TR68 (gap, story US-110).")),
+        Vec::<String>::new()
+    );
+    for comment in [
+        "      # A reason, and no row.",
+        "      # TR68, with no story.",
+        "      # TR1 (story US-110): TR1 is aligned.",
+    ] {
+        let problems = offline_skip_problems(&job(comment));
+        assert!(
+            problems.len() == 1 && problems[0].contains("some_test"),
+            "{comment}: {problems:?}"
+        );
+    }
+}
+
 #[test]
 fn the_pinned_cli_runs_without_the_api_on_every_push_and_never_with_a_secret() {
     let workflow = read(".github/workflows/ci.yml");
     let job = ci_job(&workflow, "offline-cli");
     assert!(job.contains("runs-on: ubuntu-latest"));
-    assert!(job.contains(&format!("CLAUDE_CODE_VERSION: {CLI_VERSION}")));
+    let reference = reference_cli();
+    assert!(
+        job.contains(&format!("CLAUDE_CODE_VERSION: {reference}")),
+        "the offline-cli job installs the reference CLI {reference}: {job}"
+    );
+    let skips = offline_skip_problems(&raw_ci_job(&workflow, "offline-cli"));
+    assert!(skips.is_empty(), "{skips:?}");
     assert!(job.contains(INSTALL_PINNED_CLI), "{job}");
     assert!(job.contains("--test offline_cli -- --ignored"));
     assert!(job.contains("project_directory_naming_matches_the_cli_without_calling_the_api"));

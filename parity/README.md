@@ -12,6 +12,7 @@ This directory records how `claude-agent-rust-sdk` matches the Python SDK it por
 | `case.schema.json` | JSON Schema of a case | `cargo xtask parity-diff` |
 | `differences.toml` | Reviewed differences on the wire (`[wire]`), in what the application observes (`[observed]`), and in behavior (`[behavior]`), and the audit's divergences not yet reviewed (`[unclassified]`) | `cargo xtask parity-diff` (wire, observed), `cargo xtask parity-check` (behavior tests, and the page they render into) |
 | `drivers/python_driver.py` | The Python driver | `cargo xtask parity-diff` |
+| `drivers/ts_driver.mjs` | The TypeScript driver | `cargo xtask parity-diff --typescript` |
 | `requirements.txt` | The Python driver's dependencies, pinned with hashes | `cargo xtask parity-diff --check-requirements` |
 
 ## The differential harness
@@ -23,9 +24,11 @@ The ledgers state parity; the harness measures it. `cargo xtask parity-diff` pla
 3. The harness runs each driver with an environment it builds from scratch (only what the operating system needs, a fresh home and temporary directory inside the run's working directory, and the case's `process_env`), so nothing of the caller's environment reaches the recording. A driver that does not finish within 30 seconds is killed with its children and the case reports a timeout.
 4. The two recordings and the two journals are compared after normalization, and every difference must match an entry of `differences.toml`.
 
+With `--typescript`, a third driver plays every case through the TypeScript SDK, between the Python and the Rust driver, and each difference is printed and matched with its three values; [The TypeScript side](#the-typescript-side) describes it.
+
 The recording leaves out only these variables, which the operating system or the harness puts in every driver's process and no SDK chooses: `PATH`, `HOME`, `USERPROFILE`, `TMPDIR`, `TEMP`, `TMP`, `LANG`, `LC_ALL`, `SYSTEMROOT`, `SYSTEMDRIVE`, `WINDIR`, `COMSPEC`, `PATHEXT`, `__CF_USER_TEXT_ENCODING` (macOS), `PYTHONPATH` and `PYTHONDONTWRITEBYTECODE` (set for the Python driver only), `PARITY_JOURNAL`, and the `FAKE_CLAUDE_*` variables that drive the stand-in. Any other variable an SDK passes on, adds, or fails to remove (such as `CLAUDECODE`) is compared.
 
-Each case prints one line: `match`, `differ` (with each unexplained difference), `unsupported` (a driver does not implement something the case uses), `timeout`, or `failed`. Anything but `match` fails the run, so does a stale ledger entry, and so does a missing Python or Python dependency: the harness never reports a match for a side that did not run. The recordings of the last run stay in `target/parity-diff`.
+Each case prints one line: `match`, `differ` (with each unexplained difference), `unsupported` (a driver does not implement something the case uses), `timeout`, `failed`, or, with `--typescript`, `stale` (a [mark](#the-typescript-side) the case no longer needs). Anything but `match` fails the run, so does a stale ledger entry, and so does a missing Python or Python dependency: the harness never reports a match for a side that did not run. The recordings of the last run stay in `target/parity-diff`.
 
 ### Running it
 
@@ -43,10 +46,41 @@ PARITY_PYTHON=~/.venvs/parity/bin/python cargo xtask parity-diff
 | `cargo xtask parity-diff` | Runs every case; fails on any unexplained difference or stale entry |
 | `cargo xtask parity-diff <case>...` | Runs the named cases only; stale entries are not checked |
 | `cargo xtask parity-diff --repeat 20` | Runs the corpus 20 times and fails unless every run gives the same results |
-| `cargo xtask parity-diff --coverage` | Lists every option field with the cases that set it and those in which its effect is observable; fails on a field neither set nor excluded, and on a field set but observable in no case and not listed as unobservable. It plays every case several times, so it needs Python too and takes a few minutes |
+| `cargo xtask parity-diff --typescript` | Plays every case through Python, TypeScript and Rust, in that order; fails on any difference whose three values no entry matches, on a stale entry, and on a stale `typescript_unsupported` mark. Combines with `--repeat` and case names |
+| `cargo xtask parity-diff --coverage` | Lists every option field with the cases that set it and those in which its effect is observable; fails on a field neither set nor excluded, and on a field set but observable in no case and not listed as unobservable. It plays every case several times, so it needs Python too and takes a few minutes. It plays the Python and Rust drivers only, and says that the TypeScript side is not measured |
 | `cargo xtask parity-diff --check-requirements` | Fails when `requirements.txt` and the submodule's `pyproject.toml` disagree on a dependency |
 
-`--python <path>` (or `PARITY_PYTHON`) picks the interpreter; the default tries `python3`, then `python`. `--timeout <seconds>` changes the limit per driver run.
+`--python <path>` (or `PARITY_PYTHON`) picks the interpreter; the default tries `python3`, then `python`. `--node <path>` (or `PARITY_NODE`) picks Node for `--typescript`; the default is `node`. `--timeout <seconds>` changes the limit per driver run.
+
+The three-way run, which CI runs, also needs Node 18.14 or later with npm (the `engines.node` of the pinned SDK; CI uses Node 26.14.0). Install Node from [nodejs.org](https://nodejs.org) or a version manager such as `fnm` or `nvm` (`fnm install 26.14.0`), then:
+
+```sh
+cargo xtask parity-fetch
+PARITY_PYTHON=~/.venvs/parity/bin/python cargo xtask parity-diff --typescript
+```
+
+`parity-fetch` installs the pinned TypeScript SDK into `target/parity-typescript/` ([TypeScript dependencies](#typescript-dependencies)); `parity-diff --typescript` runs it first when that directory is missing or out of date. `PARITY_NODE` and `PARITY_NPM` name Node and npm when they are not on `PATH`.
+
+### The TypeScript side
+
+`drivers/ts_driver.mjs` plays a case through the TypeScript SDK (`@anthropic-ai/claude-agent-sdk` at `TS_SDK_VERSION`) the way the Python driver plays it through the Python SDK: it imports only the package's public exports (`query`, `tool`, `createSdkMcpServer`, `InMemorySessionStore`), sets `pathToClaudeCodeExecutable` to `fake-claude`, maps each option of the case to the TypeScript option a TypeScript user would set, writes the journal of [The journal](#the-journal), and exits 0 when the case ran, 1 when it failed, 2 on a usage error, and 3, naming the item, when the case uses something TypeScript cannot express. The comment at the top of the driver maps the steps of the Python client onto one open `query()`.
+
+With `--typescript`, the harness:
+
+- fails before the first case, naming Node, when Node does not run or is older than the SDK requires, so it never reports a match for a case whose TypeScript side did not run;
+- plays each case through Python, TypeScript and Rust, in that order, each in its own directory `target/parity-diff/run-<n>/<case>/<side>/`;
+- compares each pair of sides: Python with Rust as a run without `--typescript` does, and each of them with TypeScript; it then gives each location a pair reports the value of all three sides and drops the locations where the three agree;
+- prints each unexplained difference as `<location>: python=<value> typescript=<value> rust=<value>`, with `<absent>` for a side that sent nothing.
+
+What reaches the CLI is compared exactly, after the normalization below. TypeScript hands the application the CLI's JSON rather than typed objects, so its journal holds raw values: a `message` event holds the raw message (no `$type`), a `call` event the raw return value, a `can_use_tool` event the raw options. Such an event is compared with the canonical one of Python or Rust this way:
+
+- A raw message is labeled with the Python class the Python parser maps it to; a type that parser does not know becomes `Unknown`, holding the message as `data`, the form of the Rust driver. So an unknown message or content block TypeScript hands over equals Rust's `Unknown` value with no entry.
+- A raw value is compared by presence: each leaf of the canonical value must be held by the raw value, under the same last key (compared without case and `_`) with the same indices after it, or, for a string of three characters or more, anywhere in it, since the two forms nest differently. A leaf only the raw value has is not a difference: the raw JSON keeps every field the CLI sent.
+- A field one side lacks entirely is one difference, and every other event kind is compared exactly.
+
+A case TypeScript cannot play carries `typescript_unsupported`, the reason, and names the row of `behaviors.toml` that decides it when there is one. With `--typescript`, only Python and Rust play it, its line says `typescript skipped: <reason>`, and its entries match on `python` and `rust` alone. A full run still plays it through the TypeScript driver, and when that driver plays it to the end, the case prints `stale` and fails the run: the mark is no longer needed. An unmarked case the TypeScript driver reports unsupported prints `unsupported` and fails the run.
+
+The ledger entry of a difference states the TypeScript value in `typescript`, and a location where Rust and Python agree and TypeScript does not has the category `typescript-differs` ([The ledger of differences](#the-ledger-of-differences)). `--coverage` plays the Python and Rust drivers only and says that the TypeScript side is not measured.
 
 ## Cases
 
@@ -58,12 +92,13 @@ A case is one JSON file of `cases/`, named after the case, and checked against `
 | `description` | What the case exercises |
 | `scenario` | The `fake-claude` scenario, inline, or the name of a file of `scenarios/` |
 | `options` | Options keyed by the field names of the Python `ClaudeAgentOptions`, in their Python shapes |
-| `mcp_servers_delivery` | Rust driver only: `"initialize"` (the Rust default) or `"argv"` (the delivery of the Python SDK). Absent means `"argv"`, so the two SDKs send MCP servers the same way unless a case asks for the Rust default; another value fails the case |
+| `mcp_servers_delivery` | Rust and TypeScript drivers only: `"initialize"` (the Rust and TypeScript default) or `"argv"` (the delivery of the Python SDK). Absent means `"argv"`, so the SDKs send MCP servers the same way unless a case asks for the default of Rust and TypeScript; another value fails the case |
 | `prompt` | For a one-shot `query`: a string, or a list of user messages sent as a stream |
 | `steps` | For the interactive client instead: the steps played in order |
 | `process_env` | Variables of the driver process itself, which the SDK inherits |
 | `unordered` | Groups of frame labels whose order is not compared |
 | `expect_error` | `true` when a call of the SDK is expected to fail: the error is journaled and ends the case, which passes. Without it, an SDK error fails the case |
+| `typescript_unsupported` | Why the TypeScript SDK cannot play the case (see [The TypeScript side](#the-typescript-side)) |
 
 Every string may hold `${WORK}`, replaced by the run's working directory on each side.
 
@@ -104,6 +139,7 @@ Before comparison, the harness replaces these values and nothing else.
 | Rule | Replacement | Reason |
 |---|---|---|
 | Random suffix of a control request id | `req_<n>_<8 hex digits>` becomes `req_<n>_<random>` | Both SDKs draw 8 random hex digits per request (`_internal/query.py:774-775`); the counter is kept and compared. |
+| Random control request id of the TypeScript SDK | In the TypeScript recording only, the `request_id` of a `control_request` frame made of 1 to 13 base-36 digits becomes `req_<n>_<random>`, `n` being the rank of the frame among the control requests of the process | TypeScript draws the whole id at random (`Math.random().toString(36).substring(2,15)` in `sdk.mjs`) and keeps no counter; Python's counter counts the same requests in the same order, so the rank stands for it and the order of the requests is still compared. A Python or Rust id is never rewritten this way, so one that lost its counter is a difference. |
 | Temporary directory | The run's working directory, in each spelling (as created, canonical), becomes `<work>` | Each side runs in its own temporary directory. |
 | CLI binary | The path of `fake-claude` becomes `<cli>` | The path depends on the build directory. |
 | Path separators | In a string where one of the two replacements above applied, `\` becomes `/` | Windows paths use backslashes; the rule is limited to strings known to be paths. |
@@ -167,11 +203,13 @@ reason = "Each SDK names itself to the CLI."
 
 - `case` is a case name, or `*` for every case.
 - `python` and `rust` are JSON text; a missing key means that side sent nothing there.
-- `category` is `deliberate` (the port chose to differ), `rust-follows-cli` (Rust matches what the CLI does where Python does not), `rust-more-robust` (Rust keeps going, or keeps the data, where Python fails or drops it), `rust-stricter` (Rust refuses input Python accepts), or `python-defect` (Python is wrong; Rust matches the CLI). A `python-defect` entry must cite the upstream line at fault as `ref = "path:line"` or `ref = "path:first-last"`, relative to the submodule, with an `anchor`: text those lines hold verbatim. Loading fails when the lines do not exist or no longer hold the anchor, so a ref that drifts onto unrelated code when the pin moves is caught. Nothing is reported upstream.
+- `typescript`, JSON text too, is the value the TypeScript SDK sends there, a missing key meaning it sends nothing; only a run with `--typescript` reads it.
+- `category` is `deliberate` (the port chose to differ), `rust-follows-cli` (Rust matches what the CLI does where Python does not), `rust-more-robust` (Rust keeps going, or keeps the data, where Python fails or drops it), `rust-stricter` (Rust refuses input Python accepts), `rust-floor` (Rust keeps a guard that both references lack, as clause R0 of the parity rule decides), `python-defect` (Python is wrong; Rust matches the CLI), or `typescript-differs` (Rust and Python agree, TypeScript differs). A `typescript-differs` entry has agreeing `python` and `rust` (both missing when neither sends anything there) and a `typescript` that differs from them; its `rows` may not be empty, or the ledger fails to load naming the entry, and each row it names is either a `gap` whose story will move Rust, or a row whose rule keeps the value Rust and Python share (R0, R1, R3b, R3c, R3d) or scores nothing (R4), which `parity-check` checks. Every other entry has `python` and `rust` that differ. A `python-defect` entry must cite the upstream line at fault as `ref = "path:line"` or `ref = "path:first-last"`, relative to the submodule, with an `anchor`: text those lines hold verbatim. Loading fails when the lines do not exist or no longer hold the anchor, so a ref that drifts onto unrelated code when the pin moves is caught. Nothing is reported upstream.
 - `reason` explains why the difference is accepted.
-- A value that moves with every release is written as a token, so no release edits the ledger: `{crate_version}` is the workspace version of the root `Cargo.toml`, and `{upstream_version}` the version of the submodule's `pyproject.toml`. Both are replaced before the file is read, by the comparison and by the parity page alike.
+- `rows`, optional, lists the ids of the `behaviors.toml` rows the entry records. `parity-check` fails on an id that names no row. An entry whose `rows` name a row ruled R0 must be `rust-floor` and cite `R0` in its `reason`; a `rust-floor` entry must name such a row; and every aligned R0 row must be named by one, so no row is aligned on a guard the repository does not record. A gap R0 row needs no entry until its story closes it. An entry whose `rows` name a gap row names that row's `story` in its `reason`: the story removes or rewrites the entry when it moves Rust.
+- A value that moves with every release is written as a token, so no release edits the ledger: `{crate_version}` is the workspace version of the root `Cargo.toml`, `{upstream_version}` the version of the submodule's `pyproject.toml`, and `{typescript_version}` the TypeScript SDK the harness drives (`TS_SDK_VERSION`). Both are replaced before the file is read, by the comparison and by the parity page alike.
 
-An entry matches a difference when its case, location, and both values agree. A difference no entry matches fails the run; so does an entry that matched nothing in a full run, which keeps the ledger honest when the crate or upstream changes. A new entry needs the same review as a code change: fix the crate first when the difference is a bug.
+An entry matches a difference when its case, location, and both values agree; in a run with `--typescript`, the TypeScript value must agree too, except in a case marked `typescript_unsupported`. A difference no entry matches fails the run, and so does, in a run with `--typescript`, a difference several entries match: each is explained by exactly one. An entry that matched nothing in a full run fails it too, which keeps the ledger honest when the crate or upstream changes; a run without `--typescript` does not judge the entries whose `python` and `rust` agree, since only a three-way difference can match them, and a run with it judges every entry, so an entry whose `typescript` value no run produces is stale. A new entry needs the same review as a code change: fix the crate first when the difference is a bug.
 
 ### Differences in behavior
 
@@ -195,6 +233,29 @@ test = "crates/claude-agent-rust-sdk/tests/shutdown.rs::the_process_leads_its_ow
 
 The `[unclassified]` table names, with `source` (the section of `docs/research/python-sdk-parity.md`) and `summary`, the divergences of the audit that are not reviewed into `[wire]`, `[observed]`, or `[behavior]` yet. Move an entry out of it once a test or a case shows it, and move a `[behavior]` entry to `[wire]` or `[observed]` once a case shows it.
 
+## The behavior ledger
+
+`behaviors.toml` measures how closely the crate behaves like both official SDKs, the Python one and the TypeScript one, instead of stating it. Its header comment states the references and the parity rule, clauses R0 to R5, and what an aligned row is. It is edited by hand; `cargo xtask parity-check` validates it, and `cargo xtask parity-score` prints the share of aligned rows per area, in total, and for the TypeScript-only features (`--deny-gaps` fails while a gap remains, naming each row and its story). The same numbers head the generated region of `docs/parity.md`.
+
+It holds two tables:
+
+- `[behaviors.<id>]`: one observable behavior, keyed by its audit id (`TR`, `CT`, `MC`, `TY`, `SE`, or a wire theme `D`). Keys: `area` (scored apart: transport, control, mcp, types, sessions, wire), `class` (`W` what reaches the CLI, `A` what the application sees, `D` files on disk, `L` the process lifecycle, `S` API shape), `behavior`, `python`, `typescript` and `rust` (what each does, `n/a` where the source says nothing), `rule`, `target` (what the rule selects), and `status`.
+- `[features.<id>]`: one TypeScript-only item, keyed by its inventory id (`TS-NNN`) or its audit id. Keys: `area`, `behavior`, `typescript` (the `sdk.d.ts` line or the audit cell), `rust`, `rule`, and `status`; no `class`, `python` or `target`.
+
+Both take these keys too:
+
+- `rule`: `R0`, `R1`, `R2`, `R3a` to `R3d`, `R4`, `R5`, or `R5-excluded`. A class `S` row is `R4`.
+- `status`: `aligned` (Rust does what the rule selects), `gap`, `out` (R4: listed, not scored) or `excluded` (R5-excluded). R4 rows are `out` and R5-excluded rows `excluded`.
+- `story`: on a gap only, the `US-NNN` story of `tasks/prd-three-way-parity.md` that closes it.
+- `evidence`: on an aligned row, the proof: a Rust test as `cargo xtask parity-tests` prints it (platform suffix included), or `parity/cases/<case>.json`. `parity-check` fails when the test does not exist or is an `#[ignore]`d test no CI step runs, and when the case file does not exist.
+- `reason`: on an `out` or `excluded` row, why.
+- `themes`: the wire themes (`D01` to `D50`) the row scores; a theme listed here has no table of its own and adds nothing to the score.
+- `audit`: on a feature, the audit ids the item stands for, so no behavior is scored twice.
+
+`behaviors-baseline.txt` lists the rows that were aligned when the audit of 2026-12-03 was imported (`docs/research/three-way-parity-audit.md`). Only those rows may cite `evidence = "audit-2026-12-03"`; the import wrote the list, and nothing else does. `parity-check` fails on a row aligned later that cites it, and on a key of the list that names no row.
+
+To close a row, its story sets `status = "aligned"`, puts the new test or case in `evidence`, and removes `story`. A row closed under R0 also needs its `rust-floor` entry in `differences.toml`.
+
 ## Upstream tests rewritten in place
 
 `cargo xtask upstream-diff <tag>` (and `upstream-sync`, which prints it) lists, under `Unit tests changed in place`, each upstream test that keeps its name but whose code or strings changed, with the Rust tests its `tests.toml` entry names after `review:`. The ledger only checks names, so review each listed Rust test against the new upstream test before the port is done.
@@ -203,7 +264,7 @@ The `[unclassified]` table names, with `source` (the section of `docs/research/p
 
 ## The parity page
 
-`cargo xtask parity-page` writes the region between `<!-- parity:page:begin -->` and `<!-- parity:page:end -->` of `docs/parity.md`: the upstream version, commit, and commit date (read from the submodule with `git`), the counts of both ledgers, the number of cases, of option fields they set, and of fields set but listed as unobservable, one table per category of `differences.toml`, the exclusions of both ledgers, and the `[unclassified]` list with its count. `--check` only compares, and `cargo xtask parity-check` runs that comparison, so CI fails on a stale page. The text outside the region is written by hand; the check also fails when it claims "100%" or "full parity", which only the generated counts may state.
+`cargo xtask parity-page` writes the region between `<!-- parity:page:begin -->` and `<!-- parity:page:end -->` of `docs/parity.md`: the three-way score of `behaviors.toml`, the upstream version, commit, and commit date (read from the submodule with `git`), the counts of both ledgers, the number of cases, of option fields they set, and of fields set but listed as unobservable, one table per category of `differences.toml`, the exclusions of both ledgers, and the `[unclassified]` list with its count. `--check` only compares, and `cargo xtask parity-check` runs that comparison, so CI fails on a stale page. The text outside the region is written by hand; the check also fails when it claims "100%", "100/100" or "full parity", which only the generated counts may state.
 
 ## Coverage of the options
 
@@ -220,3 +281,21 @@ uv pip compile parity/requirements.in --generate-hashes --python-version 3.13 -o
 ```
 
 `cargo xtask parity-diff --check-requirements` fails when a runtime dependency of the submodule's `pyproject.toml` is not pinned, is pinned outside the range upstream allows, or carries no hash.
+
+## TypeScript dependencies
+
+`drivers/package.json` pins the TypeScript SDK the harness drives, `@anthropic-ai/claude-agent-sdk`, at exactly `TS_SDK_VERSION` (`xtask/src/differential/typescript.rs`), and `zod`, which the driver imports itself, at one exact version. `drivers/package-lock.json` gives each its `resolved` URL and its `integrity` hash. The release `0.3.N` of the SDK bundles the CLI `2.1.N`: that CLI is the reference CLI of the parity rule, which the `offline-cli` job of CI runs.
+
+`cargo xtask parity-fetch` installs them into `target/parity-typescript/` with `npm ci`, which checks every tarball against its hash, and with these flags:
+
+- `--ignore-scripts`: no package runs code at install.
+- `--omit=optional`: the platform packages (`@anthropic-ai/claude-agent-sdk-<os>-<arch>`) carry the CLI binary, about 400 MB each; the harness points the SDK at `fake-claude` instead.
+- `--legacy-peer-deps`: the SDK's peers `@anthropic-ai/sdk` and `@modelcontextprotocol/sdk` are left out, since the driver imports neither; `zod`, the third peer, is pinned directly.
+
+The command checks first that Node (`--node`, then `PARITY_NODE`, then `node`) satisfies the locked SDK's `engines.node` and that npm (`PARITY_NPM`, then `npm`) runs. After the install it checks that `node_modules` holds exactly the two packages and that the installed SDK is `TS_SDK_VERSION` and bundles the matching CLI. A tree installed from the same lockfile is kept, and npm is not run again; a failed install keeps nothing, so the next run installs again. No `xtask` command but `upstream-sync` runs `npm install` or rewrites the lockfile. `cargo xtask parity-diff --check-requirements` also fails when the locked `zod` is outside the SDK's `peerDependencies.zod` range.
+
+To regenerate the lockfile after changing `drivers/package.json`:
+
+```sh
+cd parity/drivers && npm install --package-lock-only --ignore-scripts --legacy-peer-deps
+```

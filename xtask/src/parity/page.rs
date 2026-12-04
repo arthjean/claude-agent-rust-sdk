@@ -13,6 +13,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
 
+use super::behaviors::{Score, Tally};
 use super::ledger::{Counts, Ledger, State};
 use crate::differential::ledger::{self as differences, CATEGORIES};
 
@@ -22,8 +23,9 @@ pub const PAGE_BEGIN: &str = "<!-- parity:page:begin -->";
 pub const PAGE_END: &str = "<!-- parity:page:end -->";
 
 /// Claims the hand-written text may not make, lowercase.
-const UNSUPPORTED_CLAIMS: [&str; 5] = [
+const UNSUPPORTED_CLAIMS: [&str; 6] = [
     "100%",
+    "100/100",
     "100 %",
     "full parity",
     "at parity with",
@@ -120,6 +122,8 @@ pub struct Facts {
     pub unobservable_fields: usize,
     /// The ledger of differences.
     pub differences: differences::Ledger,
+    /// The score of `parity/behaviors.toml`.
+    pub score: Score,
 }
 
 /// Reads the version, commit, and commit date of the upstream checkout.
@@ -229,9 +233,21 @@ fn title(category: &str) -> (&'static str, &'static str) {
             "Rust refuses what Python accepts",
             "Rust returns an error for input Python lets through.",
         ),
+        "rust-floor" => (
+            "Guards Rust keeps under clause R0",
+            "Both references lack the guard; clause R0 of the parity rule keeps it, and each \
+             entry names the rows of `parity/behaviors.toml` it records.",
+        ),
         "python-defect" => (
             "Python defects the port does not copy",
             "Python gets this wrong; each entry cites the upstream lines at fault.",
+        ),
+        "typescript-differs" => (
+            "Where TypeScript differs from Python and Rust",
+            "Rust and Python agree and the TypeScript SDK does not, seen by `cargo xtask \
+             parity-diff --typescript`; each entry names the row of `parity/behaviors.toml` that \
+             decides it: a gap whose story will move Rust, or a row whose rule keeps the shared \
+             value or scores nothing.",
         ),
         _ => ("Other", ""),
     }
@@ -279,7 +295,8 @@ fn render_differences(page: &mut String, ledger: &differences::Ledger) {
             continue;
         }
         page.push_str(
-            "| Difference | Python | Rust | Reason | Shown by |\n|---|---|---|---|---|\n",
+            "| Difference | Python | TypeScript | Rust | Reason | Shown by |\n\
+             |---|---|---|---|---|---|\n",
         );
         for entry in wire {
             let shown_by = if entry.case == "*" {
@@ -298,9 +315,10 @@ fn render_differences(page: &mut String, ledger: &differences::Ledger) {
             };
             let _ = writeln!(
                 page,
-                "| {} {place} | {} | {} | {} | {} |",
+                "| {} {place} | {} | {} | {} | {} | {} |",
                 cell(&code(&entry.location)),
                 cell(&python),
+                cell(&wire_value(entry.typescript.as_ref())),
                 cell(&wire_value(entry.rust.as_ref())),
                 cell(&entry.reason),
                 cell(&shown_by)
@@ -309,7 +327,7 @@ fn render_differences(page: &mut String, ledger: &differences::Ledger) {
         for entry in behavior {
             let _ = writeln!(
                 page,
-                "| {} | {} (upstream {}) | {} | {} | {} |",
+                "| {} | {} (upstream {}) | not compared | {} | {} | {} |",
                 cell(&entry.summary),
                 cell(&entry.python),
                 cell(&code(&entry.reference)),
@@ -372,6 +390,60 @@ fn render_unclassified(page: &mut String, ledger: &differences::Ledger) {
     }
 }
 
+fn score_cells(tally: &Tally) -> String {
+    tally.score().map_or_else(
+        || "no scored row | -".to_owned(),
+        |score| format!("{} of {} | {score}/100", tally.aligned, tally.scored()),
+    )
+}
+
+/// The three-way score of `parity/behaviors.toml`, with the numbers
+/// `cargo xtask parity-score` prints.
+fn render_score(score: &Score) -> String {
+    let mut page = String::from(
+        "## Three-way score\n\n\
+         Each row of `parity/behaviors.toml` is one observable behavior of the Python and \
+         TypeScript SDKs, decided by the parity rule written at the top of that file. A row \
+         is aligned when Rust does what the rule selects; the score of an area is the floor \
+         of 100 times its aligned rows over its aligned and gap rows. `cargo xtask \
+         parity-score` prints the same numbers.\n\n\
+         | Area | Aligned of scored | Score | Out of score | Excluded |\n|---|---|---|---|---|\n",
+    );
+    for (area, tally) in &score.areas {
+        let _ = writeln!(
+            page,
+            "| {area} | {} | {} | {} |",
+            score_cells(tally),
+            tally.out,
+            tally.excluded
+        );
+    }
+    let _ = writeln!(
+        page,
+        "| **Behaviors** | {} | {} | {} |\n",
+        score_cells(&score.total),
+        score.total.out,
+        score.total.excluded
+    );
+    let features = &score.features;
+    let _ = writeln!(
+        page,
+        "TypeScript-only features in scope (clause R5): {}, implemented of in scope; {} out \
+         of score, {} excluded.\n",
+        features.score().map_or_else(
+            || "none in scope".to_owned(),
+            |value| format!(
+                "{} of {} ({value}/100)",
+                features.aligned,
+                features.scored()
+            )
+        ),
+        features.out,
+        features.excluded
+    );
+    page
+}
+
 /// Renders the generated region, without its markers.
 pub fn render(facts: &Facts) -> String {
     let Upstream {
@@ -379,7 +451,9 @@ pub fn render(facts: &Facts) -> String {
         commit,
         date,
     } = &facts.upstream;
-    let mut page = format!(
+    let mut page = render_score(&facts.score);
+    let _ = write!(
+        page,
         "## What was compared\n\n\
          `claude-agent-rust-sdk` against the Python Claude Agent SDK {version}, at upstream commit \
          `{commit}`, committed on {date}. The upstream source is the submodule \
@@ -485,8 +559,17 @@ case = "*"
 location = "env CLAUDE_CODE_ENTRYPOINT"
 python = '"sdk-py"'
 rust = '"sdk-rs"'
+typescript = '"sdk-ts"'
 category = "deliberate"
 reason = "Each SDK names itself."
+
+[wire.bun]
+case = "*"
+location = "env BUN_ENABLE_CRASH_REPORTING"
+typescript = '"0"'
+category = "typescript-differs"
+reason = "Only TypeScript turns off the crash reports."
+rows = ["D04"]
 
 [wire.defect]
 case = "one"
@@ -551,6 +634,7 @@ summary = "Budget spelling."
             excluded_fields: 1,
             unobservable_fields: 2,
             differences,
+            score: Score::default(),
         }
     }
 
@@ -566,13 +650,16 @@ summary = "Budget spelling."
             "plays 7 cases",
             "The cases set 8 of the 10 fields of `ClaudeAgentOptions`; 1 is excluded",
             "and 1 is neither. Of the fields set, 2 have an effect no case can observe",
-            "4 differences are reviewed and accepted: 2 on the wire and 1 in what the application observes",
-            "| `journal message Unknown` observed by the application | nothing | `{\"message\":{\"$type\":\"Unknown\"}}` | Kept raw. | differential case `two` |",
+            "5 differences are reviewed and accepted: 3 on the wire and 1 in what the application observes",
+            "| `journal message Unknown` observed by the application | nothing | nothing | `{\"message\":{\"$type\":\"Unknown\"}}` | Kept raw. | differential case `two` |",
             "### Deliberate choices (1)",
-            "| `env CLAUDE_CODE_ENTRYPOINT` on the wire | `\"sdk-py\"` | `\"sdk-rs\"` | Each SDK names itself. | every differential case |",
+            "| Difference | Python | TypeScript | Rust | Reason | Shown by |",
+            "| `env CLAUDE_CODE_ENTRYPOINT` on the wire | `\"sdk-py\"` | `\"sdk-ts\"` | `\"sdk-rs\"` | Each SDK names itself. | every differential case |",
+            "### Where TypeScript differs from Python and Rust (1)",
+            "| `env BUN_ENABLE_CRASH_REPORTING` on the wire | nothing | `\"0\"` | nothing | Only TypeScript turns off the crash reports. | every differential case |",
             "### Rust follows the CLI (0)\n\nRust does what the CLI does where Python does not.\n\nNone.",
-            "| An unknown message | Skipped. (upstream `src/a.py:2-3`) | Kept raw. | No data is lost. | `tests/a.rs::kept` |",
-            "| `arg --x` on the wire | `\"a\\|b\"` (upstream `src/a.py:2`) | nothing | Python writes a pipe. | differential case `one` |",
+            "| An unknown message | Skipped. (upstream `src/a.py:2-3`) | not compared | Kept raw. | No data is lost. | `tests/a.rs::kept` |",
+            "| `arg --x` on the wire | `\"a\\|b\"` (upstream `src/a.py:2`) | nothing | nothing | Python writes a pipe. | differential case `one` |",
             "| `python-runtime` | 2 | No tokio counterpart. |",
             "Every upstream export has a Rust counterpart.",
             "## Not yet classified (1)",

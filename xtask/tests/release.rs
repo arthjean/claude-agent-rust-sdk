@@ -16,6 +16,22 @@ use std::process::{Command, Output};
 const SUBMODULE: &str = "upstream/claude-agent-sdk-python";
 const PIN_SDK: &str = "0.2.182";
 const PIN_CLI: &str = "2.1.325";
+
+/// The reference CLI the `offline-cli` job runs: TypeScript SDK `0.3.N`
+/// of `parity/drivers/package.json` bundles CLI `2.1.N`.
+fn reference_cli() -> String {
+    let manifest: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../parity/drivers/package.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let sdk = manifest["dependencies"]["@anthropic-ai/claude-agent-sdk"]
+        .as_str()
+        .unwrap();
+    format!("2.1.{}", sdk.strip_prefix("0.3.").unwrap())
+}
 /// Variables that would override the git settings of the fixture.
 const GIT_OVERRIDES: [&str; 6] = [
     "GIT_AUTHOR_NAME",
@@ -354,6 +370,7 @@ impl Fixture {
             "[excluded]\ncli_path = \"Set by the drivers.\"\n",
         );
         file("parity/scenarios/.keep", "");
+        file("parity/behaviors.toml", "");
         std::fs::copy(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../parity/case.schema.json"),
             root.join("parity/case.schema.json"),
@@ -376,7 +393,10 @@ impl Fixture {
         );
         file(
             ".github/workflows/ci.yml",
-            &format!("  offline-cli:\n    env:\n      CLAUDE_CODE_VERSION: {PIN_CLI}\n"),
+            &format!(
+                "  offline-cli:\n    env:\n      CLAUDE_CODE_VERSION: {}\n",
+                reference_cli()
+            ),
         );
         file(
             "crates/claude-agent-rust-sdk/tests/workspace.rs",
@@ -1172,14 +1192,17 @@ fn sync_to_a_cli_only_release_moves_every_copy_and_the_pin() {
             format!("Pinned at commit\n{tag} (v0.2.183).\n")
         );
     }
-    for workflow in [".github/workflows/e2e.yml", ".github/workflows/ci.yml"] {
-        assert!(
-            fixture
-                .read(workflow)
-                .contains("CLAUDE_CODE_VERSION: 2.1.326\n"),
-            "{workflow}"
-        );
-    }
+    assert!(
+        fixture
+            .read(".github/workflows/e2e.yml")
+            .contains("CLAUDE_CODE_VERSION: 2.1.326\n")
+    );
+    assert!(
+        fixture
+            .read(".github/workflows/ci.yml")
+            .contains(&format!("CLAUDE_CODE_VERSION: {}\n", reference_cli())),
+        "the offline-cli job keeps the reference CLI, which only TS_SDK_VERSION moves"
+    );
     assert_eq!(
         fixture.read("crates/claude-agent-rust-sdk/tests/workspace.rs"),
         format!(

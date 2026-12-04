@@ -49,6 +49,11 @@
       "description": "Whether a call of the SDK is expected to fail: the error is journaled and ends the case, which then passes. Without it, an error fails the case.",
       "type": "boolean"
     },
+    "typescript_unsupported": {
+      "description": "Why the TypeScript SDK cannot play the case. With --typescript, only the Python and Rust drivers are compared on it, and a full run fails when the TypeScript driver plays it to the end.",
+      "type": "string",
+      "minLength": 1
+    },
     "unordered": {
       "description": "Groups of frame labels whose order is not compared.",
       "type": "array",

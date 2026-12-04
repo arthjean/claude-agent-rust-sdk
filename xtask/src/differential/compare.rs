@@ -172,6 +172,11 @@ impl Recording {
 #[derive(Debug, Clone, Default)]
 pub struct Normalizer {
     prefixes: Vec<(String, &'static str)>,
+    /// Whether the side is the TypeScript SDK, whose random control
+    /// request ids take the form of a normalized Python id. Only that side
+    /// gets the rewrite, so a Python or Rust id that lost its counter is
+    /// still a difference.
+    typescript_request_ids: bool,
 }
 
 /// Stands for the temporary working directory of a run.
@@ -180,6 +185,9 @@ pub const WORK_PLACEHOLDER: &str = "<work>";
 pub const CLI_PLACEHOLDER: &str = "<cli>";
 const REQUEST_ID_RANDOM: &str = "<random>";
 const REQUEST_ID_RANDOM_LENGTH: usize = 8;
+/// The longest id the TypeScript SDK draws for a control request:
+/// `Math.random().toString(36).substring(2, 15)`.
+const TYPESCRIPT_REQUEST_ID_LENGTH: usize = 13;
 
 impl Normalizer {
     /// A normalizer for one side: `work` is its temporary directory and
@@ -197,7 +205,18 @@ impl Normalizer {
             }
         }
         prefixes.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
-        Self { prefixes }
+        Self {
+            prefixes,
+            typescript_request_ids: false,
+        }
+    }
+
+    /// The normalizer of the TypeScript side: its random control request
+    /// ids are also given the form `req_<n>_<random>`.
+    #[must_use]
+    pub fn typescript(mut self) -> Self {
+        self.typescript_request_ids = true;
+        self
     }
 
     /// Normalizes one string: a request id loses its random suffix; the
@@ -247,7 +266,11 @@ fn request_id(text: &str) -> Option<String> {
     (counter_ok && random_ok).then(|| format!("req_{counter}_{REQUEST_ID_RANDOM}"))
 }
 
-/// One difference between the two sides.
+/// One difference between the sides.
+///
+/// A comparison of two sides fills `python` with the first side and `rust`
+/// with the second, and leaves `typescript` empty; `merge` builds the
+/// difference of a three-way run, which fills all three.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Difference {
     /// Where the sides differ.
@@ -256,14 +279,19 @@ pub struct Difference {
     pub python: Option<Value>,
     /// The Rust value, or `None` when Rust sent nothing there.
     pub rust: Option<Value>,
+    /// The TypeScript value of a three-way difference, `None` when
+    /// TypeScript sent nothing there or did not run.
+    pub typescript: Option<Value>,
 }
 
 impl Difference {
-    fn new(location: String, python: Option<&Value>, rust: Option<&Value>) -> Self {
+    /// A difference of two sides: `python` is the first, `rust` the second.
+    pub fn new(location: String, python: Option<&Value>, rust: Option<&Value>) -> Self {
         Self {
             location,
             python: python.cloned(),
             rust: rust.cloned(),
+            typescript: None,
         }
     }
 }
@@ -384,14 +412,43 @@ fn arguments(args: &[String], normalizer: &Normalizer) -> BTreeMap<String, Vec<V
     flags
 }
 
+/// Whether `id` is a control request id of the TypeScript SDK: up to 13
+/// base-36 digits, drawn at random, with no counter.
+fn is_typescript_request_id(id: &str) -> bool {
+    (1..=TYPESCRIPT_REQUEST_ID_LENGTH).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte.is_ascii_lowercase())
+}
+
+/// Gives the `request_id` of the TypeScript SDK's control request the form
+/// of a normalized Python id, `req_<n>_<random>`, where `n` is the rank of
+/// the request among the control requests of the process: the counter
+/// Python and Rust write, which TypeScript does not.
+fn typescript_request_id(frame: &mut Value, rank: usize) {
+    if frame.get("type").and_then(Value::as_str) == Some("control_request")
+        && let Some(id) = frame.get("request_id").and_then(Value::as_str)
+        && is_typescript_request_id(id)
+    {
+        frame["request_id"] = Value::String(format!("req_{rank}_{REQUEST_ID_RANDOM}"));
+    }
+}
+
 fn label_frames(input: &[Input], normalizer: &Normalizer) -> Vec<(String, Value)> {
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    let mut requests = 0;
     input
         .iter()
         .map(|record| {
             let (base, value) = match record {
                 Input::Frame(frame) => {
-                    let frame = normalizer.value(frame);
+                    let mut frame = normalizer.value(frame);
+                    if frame.get("type").and_then(Value::as_str) == Some("control_request") {
+                        requests += 1;
+                        if normalizer.typescript_request_ids {
+                            typescript_request_id(&mut frame, requests);
+                        }
+                    }
                     let kind = frame.get("type").and_then(Value::as_str).unwrap_or("frame");
                     let base = match kind {
                         "control_request" => format!(
@@ -910,6 +967,68 @@ mod tests {
                 .iter()
                 .all(|difference| difference.location != "frames")
         );
+    }
+
+    #[test]
+    fn typescript_random_request_ids_compare_like_the_python_counter_and_random_suffix() {
+        let request = |id: &str, subtype: &str| {
+            Input::Frame(
+                json!({"request_id": id, "type": "control_request", "request": {"subtype": subtype}}),
+            )
+        };
+        let python = recording(process(
+            &[],
+            json!({}),
+            vec![
+                request("req_1_0a1b2c3d", "initialize"),
+                request("req_2_9f8e7d6c", "interrupt"),
+            ],
+        ));
+        let typescript = recording(process(
+            &[],
+            json!({}),
+            vec![
+                request("k2j4h6g8f0d1s", "initialize"),
+                request("x7", "interrupt"),
+            ],
+        ));
+        let three_way = |other: &Recording| {
+            let (python_normalizer, rust_normalizer) = sides();
+            compare(
+                (&python, &python_normalizer),
+                (other, &rust_normalizer.typescript()),
+                &[],
+            )
+        };
+        assert_eq!(three_way(&typescript), []);
+        let found = differences(&python, &typescript, &[]);
+        assert_eq!(
+            found.len(),
+            2,
+            "a Rust id without its counter differs: {found:?}"
+        );
+        assert_eq!(found[0].rust, Some(json!("k2j4h6g8f0d1s")));
+
+        let swapped = recording(process(
+            &[],
+            json!({}),
+            vec![
+                request("x7", "initialize"),
+                request("k2j4h6g8f0d1s", "interrupt"),
+            ],
+        ));
+        assert_eq!(three_way(&swapped), []);
+        let not_an_id = recording(process(
+            &[],
+            json!({}),
+            vec![
+                request("req_1_0a1b2c3d", "initialize"),
+                request("Not-Random-Id", "interrupt"),
+            ],
+        ));
+        let found = three_way(&not_an_id);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].rust, Some(json!("Not-Random-Id")));
     }
 
     #[test]

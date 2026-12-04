@@ -225,6 +225,7 @@ cargo xtask gates                  format, lint, examples, test, and doc checks
 cargo xtask package-check          package both crates and check what the archives hold
 cargo xtask parity-check           check the parity ledgers against upstream
 cargo xtask parity-report          print how much of upstream is implemented
+cargo xtask parity-score           print the three-way score of parity/behaviors.toml
 cargo xtask parity-page            regenerate the measured region of docs/parity.md
 cargo xtask upstream-diff <tag>    list what upstream changed up to a tag, with its verdict
 cargo xtask upstream-sync <tag>    move the upstream pin and every copy of the pinned versions
@@ -232,7 +233,8 @@ cargo xtask release prepare <bump> move the crate version and write the changelo
 cargo xtask release tag            run the checks, then create the release commit and tag
 cargo xtask changelog-section <v>  print the changelog section of a version
 cargo xtask semver-check           compare the public API with the newest release on crates.io
-cargo xtask parity-diff            compare what both SDKs send the CLI and return, case by case
+cargo xtask parity-diff            compare what the SDKs send the CLI and return, case by case
+cargo xtask parity-fetch           install the pinned TypeScript SDK for parity-diff --typescript
 cargo xtask e2e                    run the end-to-end suite against the real CLI
 ```
 
@@ -245,12 +247,16 @@ replaces it or the reason it is not ported. The Rust end-to-end suite,
 `cargo xtask e2e`.
 
 `cargo xtask parity-diff` measures parity instead of stating it: it plays every
-case of `parity/cases` through both SDKs against the scripted stand-in CLI and
+case of `parity/cases` through the Python and Rust SDKs (and, with
+`--typescript`, the TypeScript SDK too, as CI does) against the scripted
+stand-in CLI and
 fails on any difference that `parity/differences.toml` does not list with its
 reason, both in what the CLI receives (the command line, the environment, the
 frames) and in what the application receives (the messages, the return values,
 the arguments of the callbacks). It needs Python
-3.10 or later with the pinned dependencies of `parity/requirements.txt`; see
+3.10 or later with the pinned dependencies of `parity/requirements.txt`, and for
+`--typescript` Node 18.14 or later with npm (from nodejs.org or your package
+manager), with the TypeScript SDK installed by `cargo xtask parity-fetch`; see
 [`parity/README.md`](https://github.com/arthjean/claude-agent-rust-sdk/blob/main/parity/README.md).
 
 Once a day, the `Upstream watch` workflow compares the newest release of the

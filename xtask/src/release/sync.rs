@@ -57,7 +57,7 @@ pub const UPSTREAM_COPIES: [Pinned; 18] = [
     },
     Pinned {
         file: ".github/workflows/ci.yml",
-        template: "CLAUDE_CODE_VERSION: {cli}\n",
+        template: "CLAUDE_CODE_VERSION: {reference_cli}\n",
     },
     Pinned {
         file: "crates/claude-agent-rust-sdk/tests/workspace.rs",
@@ -164,6 +164,7 @@ fn plan(repo: &Repo, tag: &str) -> Result<Plan, String> {
         sdk: repo.library_constant(repo::SDK_CONSTANT)?,
         cli: repo.library_constant(repo::CLI_CONSTANT)?,
         commit: pin.clone(),
+        reference_cli: reference_cli()?,
         ..Values::default()
     };
     let sdk = crate::differential::ledger::pyproject_version(&diff::show(
@@ -186,6 +187,7 @@ fn plan(repo: &Repo, tag: &str) -> Result<Plan, String> {
         sdk,
         cli,
         commit: target.clone(),
+        reference_cli: reference_cli()?,
         ..Values::default()
     };
 
@@ -279,6 +281,14 @@ fn summary(plan: &Plan, tag: &str) -> String {
     text
 }
 
+/// The reference CLI: the CLI the pinned TypeScript SDK bundles, which the
+/// `offline-cli` job of `ci.yml` installs. It moves with `TS_SDK_VERSION`.
+fn reference_cli() -> Result<String, String> {
+    use crate::differential::typescript::{TS_SDK_VERSION, reference_cli};
+    reference_cli(TS_SDK_VERSION)
+        .ok_or_else(|| format!("TS_SDK_VERSION {TS_SDK_VERSION} is not a 0.3.N release"))
+}
+
 /// Runs the command.
 pub fn run(arguments: &[String]) -> Result<(), String> {
     let arguments = parse(arguments)?;
@@ -314,6 +324,7 @@ mod tests {
                 .unwrap()
                 .trim()
                 .to_owned(),
+            reference_cli: reference_cli().unwrap(),
             ..Values::default()
         };
         repo::rewrite_copies(&repo, &UPSTREAM_COPIES, &current, &current).unwrap();

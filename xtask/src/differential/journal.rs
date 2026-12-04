@@ -28,12 +28,22 @@
 //! location `journal message <label>` or `journal <kind>[<index>]`,
 //! followed by a JSON pointer into the event, or `journal messages` for
 //! the order of the messages.
+//!
+//! The TypeScript SDK hands the application the CLI's JSON instead of
+//! typed objects, so its driver journals a raw message (no `$type`), the
+//! raw return value of a call, and the raw options of the permission
+//! callback. [`compare_raw`] compares such a journal with a canonical one:
+//! a raw message is labeled with the Python class the Python parser maps
+//! it to (a type that parser does not know becomes `Unknown`, holding the
+//! message as `data`, the form of the Rust driver), and a raw value is
+//! compared by presence: each leaf of the canonical value must be held by
+//! the raw one ([`presence`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
-use super::compare::{Difference, Normalizer, diff_values, with_pointer};
+use super::compare::{Difference, Normalizer, diff_values, same, with_pointer};
 
 /// Keys of the init frame that only `fake-claude` writes: the arguments
 /// and variables it received, which the recording compares, and its
@@ -119,6 +129,11 @@ fn without_nulls_sorted(value: &Value) -> Value {
 ///    `Option` out (in an array, a `null` stays);
 /// 5. keys are sorted, so key order is not compared: the Rust driver builds
 ///    each object from typed fields, in an order of its own.
+///
+/// A raw message (no `$type`, as the TypeScript driver writes it) loses
+/// the keys of [`FAKE_INIT_KEYS`] when it is the `init` system message, and
+/// one of a type the Python parser does not know becomes
+/// `{"$type": "Unknown", "data": <message>}`, the form of the Rust driver.
 pub fn normalize(kind: &str, event: &Value, normalizer: &Normalizer) -> Value {
     let mut event = normalizer.value(event);
     if kind == "call"
@@ -136,15 +151,58 @@ pub fn normalize(kind: &str, event: &Value, normalizer: &Normalizer) -> Value {
             data.shift_remove(key);
         }
     }
+    if kind == "message"
+        && let Some(message) = event.get_mut("message")
+        && message.get("$type").is_none()
+        && message.get("type").is_some()
+    {
+        if let Some(fields) = message.as_object_mut()
+            && fields.get("type").and_then(Value::as_str) == Some("system")
+            && fields.get("subtype").and_then(Value::as_str) == Some("init")
+        {
+            for key in FAKE_INIT_KEYS {
+                fields.shift_remove(key);
+            }
+        }
+        if python_class(message).is_none() {
+            let data = message.take();
+            *message = serde_json::json!({"$type": "Unknown", "data": data});
+        }
+    }
     without_nulls_sorted(&event)
 }
 
-/// The label of a normalized `message` event, before numbering.
+/// The Python class the Python parser (`message_parser.py`) maps a raw
+/// message to, or `None` for a type it skips.
+fn python_class(message: &Value) -> Option<&'static str> {
+    let kind = message.get("type").and_then(Value::as_str)?;
+    let subtype = message.get("subtype").and_then(Value::as_str);
+    Some(match (kind, subtype) {
+        ("system", Some("hook_started" | "hook_response")) => "HookEventMessage",
+        ("system", Some("task_started")) => "TaskStartedMessage",
+        ("system", Some("task_progress")) => "TaskProgressMessage",
+        ("system", Some("task_notification")) => "TaskNotificationMessage",
+        ("system", Some("task_updated")) => "TaskUpdatedMessage",
+        ("system", Some("mirror_error")) => "MirrorErrorMessage",
+        ("system", _) => "SystemMessage",
+        ("user", _) => "UserMessage",
+        ("assistant", _) => "AssistantMessage",
+        ("result", _) => "ResultMessage",
+        ("stream_event", _) => "StreamEvent",
+        ("rate_limit_event", _) => "RateLimitEvent",
+        ("conversation_reset", _) => "ConversationResetMessage",
+        _ => return None,
+    })
+}
+
+/// The label of a normalized `message` event, before numbering. A raw
+/// message is labeled with its Python class.
 fn message_label(event: &Value) -> String {
     let message = &event["message"];
     let kind = message
         .get("$type")
         .and_then(Value::as_str)
+        .or_else(|| python_class(message))
         .unwrap_or("message");
     match message.get("subtype").and_then(Value::as_str) {
         Some(subtype) => format!("{kind}:{subtype}"),
@@ -193,11 +251,7 @@ fn compare_messages(python: &[Value], rust: &[Value], found: &mut Vec<Difference
                 let location = |pointer: &str| with_pointer(&base, pointer);
                 diff_values(&location, "", left, right, found);
             }
-            (left, right) => found.push(Difference {
-                location: base,
-                python: left.map(|value| (*value).clone()),
-                rust: right.map(|value| (*value).clone()),
-            }),
+            (left, right) => found.push(Difference::new(base, left.copied(), right.copied())),
         }
     }
     let order = |own: &[(String, &Value)], other: &BTreeMap<&str, &Value>| -> Value {
@@ -209,11 +263,11 @@ fn compare_messages(python: &[Value], rust: &[Value], found: &mut Vec<Difference
     let python_order = order(&python, &rust_index);
     let rust_order = order(&rust, &python_index);
     if python_order != rust_order {
-        found.push(Difference {
-            location: "journal messages".to_owned(),
-            python: Some(python_order),
-            rust: Some(rust_order),
-        });
+        found.push(Difference::new(
+            "journal messages".to_owned(),
+            Some(&python_order),
+            Some(&rust_order),
+        ));
     }
 }
 
@@ -238,11 +292,208 @@ pub fn compare(python: (&Journal, &Normalizer), rust: (&Journal, &Normalizer)) -
                     let location = |pointer: &str| with_pointer(&base, pointer);
                     diff_values(&location, "", left, right, &mut found);
                 }
-                (left, right) => found.push(Difference {
-                    location: base,
-                    python: left.cloned(),
-                    rust: right.cloned(),
-                }),
+                (left, right) => found.push(Difference::new(base, left, right)),
+            }
+        }
+    }
+    found
+}
+
+/// One leaf of a value: its JSON pointer, its path, and the value (a
+/// scalar, or an empty array or object). `$type` keys are not leaves.
+type Leaf = (String, Vec<String>, Value);
+
+fn leaves(value: &Value, path: &mut Vec<String>, out: &mut Vec<Leaf>) {
+    match value {
+        Value::Object(fields) if !fields.is_empty() => {
+            for (key, item) in fields {
+                if key == "$type" {
+                    continue;
+                }
+                path.push(key.clone());
+                leaves(item, path, out);
+                path.pop();
+            }
+        }
+        Value::Array(items) if !items.is_empty() => {
+            for (index, item) in items.iter().enumerate() {
+                path.push(index.to_string());
+                leaves(item, path, out);
+                path.pop();
+            }
+        }
+        Value::Null => {}
+        other => {
+            let pointer = path
+                .iter()
+                .map(|segment| format!("/{}", segment.replace('~', "~0").replace('/', "~1")))
+                .collect();
+            out.push((pointer, path.clone(), other.clone()));
+        }
+    }
+}
+
+/// The last key of a leaf's path, lowercased and without `_` (so that
+/// `model_usage` and `modelUsage` agree), and the array indices after it.
+fn leaf_key(path: &[String]) -> (String, &[String]) {
+    let is_index =
+        |segment: &String| !segment.is_empty() && segment.bytes().all(|byte| byte.is_ascii_digit());
+    match path.iter().rposition(|segment| !is_index(segment)) {
+        Some(position) => (
+            path[position].to_lowercase().replace('_', ""),
+            &path[position + 1..],
+        ),
+        None => (String::new(), path),
+    }
+}
+
+/// The presence check of a canonical value against the raw value
+/// TypeScript handed over: every leaf of `canonical` that `raw` does not
+/// hold is a difference at `<base><pointer>`, with the canonical value
+/// first and nothing on the raw side. The two forms nest differently (a
+/// Python `AssistantMessage` holds `content` where the CLI's JSON holds
+/// `message.content`), so a leaf is held when `raw` has the same value
+/// under the same last key, compared without case and `_`, with the same
+/// indices after it; a string of three characters or more is also held
+/// when `raw` has it anywhere, since a typed field may carry a value the
+/// CLI's JSON holds under another name. A leaf only `raw` has is not a
+/// difference: the raw JSON keeps every field the CLI sent.
+pub fn presence(base: &str, canonical: &Value, raw: &Value, found: &mut Vec<Difference>) {
+    let mut wanted = Vec::new();
+    leaves(canonical, &mut Vec::new(), &mut wanted);
+    let mut held = Vec::new();
+    leaves(raw, &mut Vec::new(), &mut held);
+    for (pointer, path, value) in wanted {
+        let (key, indices) = leaf_key(&path);
+        let keyed = held.iter().any(|(_, other_path, other)| {
+            let (other_key, other_indices) = leaf_key(other_path);
+            other_key == key && other_indices == indices && same(&value, other)
+        });
+        let anywhere = value.as_str().is_some_and(|text| text.chars().count() >= 3)
+            && held.iter().any(|(_, _, other)| same(&value, other));
+        if !keyed && !anywhere {
+            found.push(Difference::new(
+                format!("{base}{pointer}"),
+                Some(&value),
+                None,
+            ));
+        }
+    }
+}
+
+/// Compares the messages of a canonical side with those of a raw side.
+fn compare_raw_messages(canonical: &[Value], raw: &[Value], found: &mut Vec<Difference>) {
+    let canonical = labeled(canonical);
+    let raw = labeled(raw);
+    let canonical_index: BTreeMap<&str, &Value> = canonical
+        .iter()
+        .map(|(label, event)| (label.as_str(), *event))
+        .collect();
+    let raw_index: BTreeMap<&str, &Value> = raw
+        .iter()
+        .map(|(label, event)| (label.as_str(), *event))
+        .collect();
+    let labels: BTreeSet<&str> = canonical_index
+        .keys()
+        .chain(raw_index.keys())
+        .copied()
+        .collect();
+    for label in labels {
+        let base = format!("journal message {label}");
+        let location = |pointer: &str| with_pointer(&base, pointer);
+        match (canonical_index.get(label), raw_index.get(label)) {
+            (Some(left), Some(right)) if right["message"].get("$type").is_some() => {
+                diff_values(&location, "", left, right, found);
+            }
+            (Some(left), Some(right)) => {
+                presence(
+                    &location("/message"),
+                    &left["message"],
+                    &right["message"],
+                    found,
+                );
+                let (left, right) = (left.get("store_appends"), right.get("store_appends"));
+                if left != right {
+                    found.push(Difference::new(location("/store_appends"), left, right));
+                }
+            }
+            (left, right) => found.push(Difference::new(base, left.copied(), right.copied())),
+        }
+    }
+    let order = |own: &[(String, &Value)], other: &BTreeMap<&str, &Value>| -> Value {
+        own.iter()
+            .filter(|(label, _)| other.contains_key(label.as_str()))
+            .map(|(label, _)| Value::String(label.clone()))
+            .collect()
+    };
+    let canonical_order = order(&canonical, &raw_index);
+    let raw_order = order(&raw, &canonical_index);
+    if canonical_order != raw_order {
+        found.push(Difference::new(
+            "journal messages".to_owned(),
+            Some(&canonical_order),
+            Some(&raw_order),
+        ));
+    }
+}
+
+/// The field of an event of `kind` that TypeScript hands over raw: the
+/// return value of a call, the options of the permission callback.
+fn raw_field(kind: &str) -> Option<&'static str> {
+    match kind {
+        "call" => Some("result"),
+        "can_use_tool" => Some("context"),
+        _ => None,
+    }
+}
+
+/// Every difference between a canonical journal (Python's or Rust's) and
+/// a raw one (TypeScript's): the canonical value comes first in each
+/// difference, the raw one second. Messages and the fields of
+/// [`raw_field`] are compared by [`presence`], a field one side lacks
+/// entirely as a whole, and everything else exactly, as [`compare`] does.
+pub fn compare_raw(
+    canonical: (&Journal, &Normalizer),
+    raw: (&Journal, &Normalizer),
+) -> Vec<Difference> {
+    let canonical_kinds = canonical.0.grouped(canonical.1);
+    let raw_kinds = raw.0.grouped(raw.1);
+    let kinds: BTreeSet<&String> = canonical_kinds.keys().chain(raw_kinds.keys()).collect();
+    let empty = Vec::new();
+    let mut found = Vec::new();
+    for kind in kinds {
+        let left = canonical_kinds.get(kind).unwrap_or(&empty);
+        let right = raw_kinds.get(kind).unwrap_or(&empty);
+        if kind == "message" {
+            compare_raw_messages(left, right, &mut found);
+            continue;
+        }
+        for index in 0..left.len().max(right.len()) {
+            let base = format!("journal {kind}[{index}]");
+            let location = |pointer: &str| with_pointer(&base, pointer);
+            let (Some(left), Some(right)) = (left.get(index), right.get(index)) else {
+                found.push(Difference::new(base, left.get(index), right.get(index)));
+                continue;
+            };
+            let Some(field) = raw_field(kind) else {
+                diff_values(&location, "", left, right, &mut found);
+                continue;
+            };
+            let without = |value: &Value| {
+                let mut value = value.clone();
+                if let Some(fields) = value.as_object_mut() {
+                    fields.shift_remove(field);
+                }
+                value
+            };
+            diff_values(&location, "", &without(left), &without(right), &mut found);
+            let pointer = format!("/{field}");
+            match (left.get(field), right.get(field)) {
+                (Some(left), Some(right)) => {
+                    presence(&location(&pointer), left, right, &mut found);
+                }
+                (None, None) => {}
+                (left, right) => found.push(Difference::new(location(&pointer), left, right)),
             }
         }
     }

@@ -237,8 +237,9 @@ fn civil_date(days: u64) -> String {
 
 /// One copy of a pinned value in a file: `template` with the placeholders
 /// `{version}` (the crate version), `{minor}` (its `major.minor`), `{sdk}`
-/// (the upstream SDK version), `{cli}` (the CLI version), and `{commit}`
-/// (the upstream commit).
+/// (the upstream SDK version), `{cli}` (the CLI version), `{commit}`
+/// (the upstream commit), and `{reference_cli}` (the CLI the pinned
+/// TypeScript SDK bundles, derived from `TS_SDK_VERSION`).
 #[derive(Debug, Clone, Copy)]
 pub struct Pinned {
     /// The file, relative to the root.
@@ -260,6 +261,8 @@ pub struct Values {
     pub cli: String,
     /// `{commit}`.
     pub commit: String,
+    /// `{reference_cli}`.
+    pub reference_cli: String,
 }
 
 impl Values {
@@ -270,6 +273,7 @@ impl Values {
             .replace("{sdk}", &self.sdk)
             .replace("{cli}", &self.cli)
             .replace("{commit}", &self.commit)
+            .replace("{reference_cli}", &self.reference_cli)
     }
 }
 

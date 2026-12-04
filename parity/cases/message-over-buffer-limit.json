@@ -1,6 +1,7 @@
 {
   "name": "message-over-buffer-limit",
   "description": "A message longer than max_buffer_size: each SDK stops reading and raises a JSON decode error instead of buffering without bound.",
+  "typescript_unsupported": "No TypeScript option bounds the size of a stdout message (row TR61).",
   "scenario": {
     "steps": [
       {

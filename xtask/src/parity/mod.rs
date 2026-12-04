@@ -1,6 +1,7 @@
 //! The parity commands: `parity-check`, `parity-report`, `parity-tests`,
 //! `migration-table`, `parity-page`, and `upstream-diff`.
 
+pub(crate) mod behaviors;
 pub(crate) mod diff;
 mod ledger;
 mod page;
@@ -187,17 +188,192 @@ fn upstream_tests(upstream: &Path) -> Result<Vec<String>, String> {
 struct Loaded {
     surface: Ledger,
     tests: Ledger,
+    /// The behavior ledger, or the problems its loader found.
+    behaviors: Result<behaviors::Ledger, Vec<String>>,
     exports: Vec<String>,
     upstream_tests: Vec<String>,
+}
+
+fn load_behaviors(locations: &Locations) -> Result<behaviors::Ledger, Vec<String>> {
+    behaviors::load(&locations.parity.join("behaviors.toml"))
 }
 
 fn load(locations: &Locations) -> Result<Loaded, String> {
     Ok(Loaded {
         surface: ledger::load_surface(&locations.parity.join("surface.toml"))?,
         tests: ledger::load_tests(&locations.parity.join("tests.toml"))?,
+        behaviors: load_behaviors(locations),
         exports: upstream_exports(&locations.upstream)?,
         upstream_tests: upstream_tests(&locations.upstream)?,
     })
+}
+
+/// The rules under which a row keeps the value Rust and Python share
+/// against TypeScript's, or scores nothing (R4): the rules a
+/// `typescript-differs` entry may name when its row is not a gap.
+const SHARED_VALUE_RULES: [&str; 6] = ["R0", "R1", "R3b", "R3c", "R3d", "R4"];
+
+/// The category of `parity/differences.toml` for a location where Rust and
+/// Python agree and TypeScript differs.
+const TYPESCRIPT_DIFFERS: &str = crate::differential::ledger::TYPESCRIPT_DIFFERS;
+
+/// The PRD whose stories the `story` keys of `parity/behaviors.toml` name.
+const STORIES_PRD: &str = "tasks/prd-three-way-parity.md";
+
+/// The story ids of the `#### US-NNN:` headings of `text`.
+fn story_headings(text: &str) -> BTreeSet<String> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("#### "))
+        .filter_map(|rest| rest.split_once(':').map(|(id, _)| id.to_owned()))
+        .filter(|id| id.starts_with("US-"))
+        .collect()
+}
+
+/// The problems of `parity/behaviors.toml` that its loader cannot see:
+/// evidence that resolves to no test, case or baseline key, a baseline key
+/// with no row, a story the PRD does not hold, and the ties between rows
+/// ruled R0 and the `rows` of `parity/differences.toml`.
+fn behavior_problems(
+    locations: &Locations,
+    ledger: &behaviors::Ledger,
+    differences: &crate::differential::ledger::Ledger,
+    tests: &rust::Tests,
+) -> Result<Vec<String>, String> {
+    const FILE: &str = "parity/behaviors.toml";
+    let mut problems = Vec::new();
+    let baseline_path = locations.parity.join("behaviors-baseline.txt");
+    let baseline: BTreeSet<String> = if baseline_path.is_file() {
+        behaviors::baseline(&read(&baseline_path)?)
+            .into_iter()
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
+    let keys: BTreeSet<String> = ledger.rows.iter().map(behaviors::Row::key).collect();
+    for key in baseline.difference(&keys) {
+        problems.push(format!(
+            "parity/behaviors-baseline.txt: `{key}` names no table of {FILE}"
+        ));
+    }
+    let prd = locations.root.join(STORIES_PRD);
+    let stories = if prd.is_file() {
+        story_headings(&read(&prd)?)
+    } else {
+        BTreeSet::new()
+    };
+    for row in &ledger.rows {
+        let key = row.key();
+        if let Some(story) = &row.story
+            && !stories.contains(story)
+        {
+            problems.push(format!(
+                "{FILE}: `{key}` names story {story}, which is no `#### {story}:` heading of {STORIES_PRD}"
+            ));
+        }
+        if row.status != behaviors::Status::Aligned {
+            continue;
+        }
+        let Some(evidence) = row.evidence.as_deref() else {
+            continue;
+        };
+        if evidence == behaviors::AUDIT_EVIDENCE {
+            if !baseline.contains(&key) {
+                problems.push(format!(
+                    "{FILE}: `{key}` cites `{evidence}`, but only the rows of \
+                     parity/behaviors-baseline.txt may: a row aligned after the import names a \
+                     test or a case"
+                ));
+            }
+        } else if let Some(case) = evidence.strip_prefix("parity/cases/") {
+            if !locations.parity.join("cases").join(case).is_file() {
+                problems.push(format!(
+                    "{FILE}: `{key}` names case `{evidence}`, which does not exist"
+                ));
+            }
+        } else if let Some(problem) = test_problem(&locations.root, tests, evidence) {
+            problems.push(format!(
+                "{FILE}: `{key}` names Rust test `{evidence}`, {problem}"
+            ));
+        }
+    }
+    let entries = differences
+        .entries
+        .iter()
+        .map(|entry| (entry.key(), &entry.category, &entry.reason, &entry.rows))
+        .chain(differences.behavior.iter().map(|entry| {
+            (
+                format!("behavior.{}", entry.id),
+                &entry.category,
+                &entry.reason,
+                &entry.rows,
+            )
+        }));
+    let mut recorded = BTreeSet::new();
+    for (key, category, reason, rows) in entries {
+        let mut floor = false;
+        let typescript_differs = category == TYPESCRIPT_DIFFERS;
+        for id in rows {
+            let Some(row) = ledger.row(id) else {
+                problems.push(format!(
+                    "parity/differences.toml: `{key}` names row `{id}`, which is no table of {FILE}"
+                ));
+                continue;
+            };
+            if let Some(story) = &row.story
+                && row.status == behaviors::Status::Gap
+                && !reason.contains(story.as_str())
+            {
+                problems.push(format!(
+                    "parity/differences.toml: `{key}` names the gap row `{id}`, so its `reason` \
+                     names {story}, the story that moves Rust and rewrites the entry"
+                ));
+            }
+            if typescript_differs {
+                if row.status != behaviors::Status::Gap
+                    && !SHARED_VALUE_RULES.contains(&row.rule.as_str())
+                {
+                    problems.push(format!(
+                        "parity/differences.toml: `{key}` is `{TYPESCRIPT_DIFFERS}`, so its row \
+                         `{id}` is a gap or keeps the value Rust and Python share ({}), not {}",
+                        SHARED_VALUE_RULES.join(", "),
+                        row.rule
+                    ));
+                }
+            } else if row.rule == "R0" {
+                floor = true;
+                recorded.insert(id.clone());
+            }
+        }
+        if floor && category != "rust-floor" {
+            problems.push(format!(
+                "parity/differences.toml: `{key}` names a row ruled R0, so its category is \
+                 `rust-floor`, not `{category}`"
+            ));
+        }
+        if floor && !reason.contains("R0") {
+            problems.push(format!(
+                "parity/differences.toml: `{key}` names a row ruled R0, so its `reason` cites R0"
+            ));
+        }
+        if category == "rust-floor" && !floor {
+            problems.push(format!(
+                "parity/differences.toml: `{key}` is `rust-floor` but its `rows` name no row ruled R0"
+            ));
+        }
+    }
+    for row in &ledger.rows {
+        if row.rule == "R0"
+            && row.status == behaviors::Status::Aligned
+            && !recorded.contains(&row.id)
+        {
+            problems.push(format!(
+                "{FILE}: `{}` is an aligned R0 row that no `rust-floor` entry of \
+                 parity/differences.toml names in its `rows`",
+                row.key()
+            ));
+        }
+    }
+    Ok(problems)
 }
 
 fn cell(text: &str) -> String {
@@ -330,6 +506,12 @@ fn page_facts(locations: &Locations, loaded: &Loaded) -> Result<page::Facts, Str
         excluded_fields: coverage.report.excluded,
         unobservable_fields: coverage.report.unobservable,
         differences: differences(locations)?,
+        score: behaviors::score(
+            loaded
+                .behaviors
+                .as_ref()
+                .map_err(|problems| problems.join("\n"))?,
+        ),
     })
 }
 
@@ -426,6 +608,10 @@ fn check(arguments: &Arguments) -> Result<Vec<String>, String> {
     if !problems.is_empty() {
         return Ok(problems);
     }
+    let behaviors = match &loaded.behaviors {
+        Ok(ledger) => ledger,
+        Err(problems) => return Ok(problems.clone()),
+    };
 
     eprintln!("xtask: resolving the Rust paths of parity/surface.toml");
     problems.extend(missing_paths(&loaded.surface, |paths| {
@@ -448,7 +634,14 @@ fn check(arguments: &Arguments) -> Result<Vec<String>, String> {
             .map(|path| test_problem(&locations.root, &tests, path))
             .collect())
     })?);
-    for entry in differences(locations)?.behavior {
+    let differences = differences(locations)?;
+    problems.extend(behavior_problems(
+        locations,
+        behaviors,
+        &differences,
+        &tests,
+    )?);
+    for entry in differences.behavior {
         if let Some(problem) = test_problem(&locations.root, &tests, &entry.test) {
             problems.push(format!(
                 "parity/differences.toml: `behavior.{}` names Rust test `{}`, {problem}",
@@ -549,6 +742,40 @@ fn outcome(command: &str, result: Result<Vec<String>, String>) -> ExitCode {
     }
     eprintln!("xtask: {command} failed with {} problem(s)", problems.len());
     ExitCode::FAILURE
+}
+
+/// `cargo xtask parity-score`: prints the score of `parity/behaviors.toml`;
+/// with `--deny-gaps`, fails while a gap remains, naming each.
+pub fn run_score(arguments: &[String]) -> ExitCode {
+    let deny_gaps = arguments.iter().any(|argument| argument == "--deny-gaps");
+    let rest: Vec<String> = arguments
+        .iter()
+        .filter(|argument| *argument != "--deny-gaps")
+        .cloned()
+        .collect();
+    let result = parse(&rest).map(|arguments| {
+        let ledger = match load_behaviors(&arguments.locations) {
+            Ok(ledger) => ledger,
+            Err(problems) => return problems,
+        };
+        print!("{}", behaviors::render(&behaviors::score(&ledger)));
+        if !deny_gaps {
+            return Vec::new();
+        }
+        ledger
+            .rows
+            .iter()
+            .filter(|row| row.status == behaviors::Status::Gap)
+            .map(|row| {
+                format!(
+                    "`{}` is a gap, closed by {}",
+                    row.key(),
+                    row.story.as_deref().unwrap_or("no story")
+                )
+            })
+            .collect()
+    });
+    outcome("parity-score", result)
 }
 
 /// `cargo xtask parity-check`.

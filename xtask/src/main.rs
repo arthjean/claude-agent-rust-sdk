@@ -21,6 +21,10 @@ usage: cargo xtask <command>
   parity-check          fail when a ledger misses an upstream export or test,
                         or names a Rust path that does not exist
                         (--deny-pending also fails on pending entries)
+  parity-score          print the share of the rows of parity/behaviors.toml
+                        that are aligned, per area, in total, and for the
+                        TypeScript-only features (--deny-gaps fails while a
+                        gap remains, naming each row and its story)
   parity-report         print the share of upstream exports and tests
                         implemented, adapted, excluded, and pending
   parity-tests          print the Rust test paths parity/tests.toml may name
@@ -56,10 +60,23 @@ usage: cargo xtask <command>
   parity-diff [cases]   play every case of parity/cases through both SDKs
                         against fake-claude and fail on any difference not
                         in parity/differences.toml, in what the CLI receives
-                        or in what the application observes (--coverage
+                        or in what the application observes (--typescript
+                        plays each case through the TypeScript SDK too,
+                        Python then TypeScript then Rust, and requires
+                        every difference to match its three values;
+                        --node <path> or PARITY_NODE names Node; --coverage
                         lists the option fields the cases set and those
-                        whose effect they observe; --check-requirements
-                        checks parity/requirements.txt against upstream)
+                        whose effect they observe, through Python and Rust
+                        only; --check-requirements
+                        checks parity/requirements.txt against upstream
+                        and the locked zod against the TypeScript SDK's
+                        peer range)
+  parity-fetch          install the TypeScript SDK pinned by
+                        parity/drivers/package-lock.json into
+                        target/parity-typescript with `npm ci` (integrity
+                        checked, no install scripts, no optional or peer
+                        packages); --node <path> or PARITY_NODE names Node,
+                        PARITY_NPM names npm
   e2e [test arguments]  run the end-to-end suite against the real CLI";
 
 fn main() -> ExitCode {
@@ -69,6 +86,7 @@ fn main() -> ExitCode {
         Some("gates") => gates::run(),
         Some("package-check") => package::run(rest),
         Some("parity-check") => parity::run_check(rest),
+        Some("parity-score") => parity::run_score(rest),
         Some("parity-report") => parity::run_report(rest),
         Some("parity-tests") => parity::run_tests(rest),
         Some("migration-table") => parity::run_migration(rest),
@@ -79,6 +97,7 @@ fn main() -> ExitCode {
         Some("changelog-section") => release::run_section(rest),
         Some("semver-check") => semver::run(rest),
         Some("parity-diff") => differential::run(rest),
+        Some("parity-fetch") => differential::typescript::run_fetch(rest),
         Some("e2e") => gates::run_e2e(rest),
         _ => {
             eprintln!("{USAGE}");

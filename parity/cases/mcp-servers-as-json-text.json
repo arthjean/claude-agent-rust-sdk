@@ -1,6 +1,7 @@
 {
   "name": "mcp-servers-as-json-text",
   "description": "MCP servers given as a JSON string instead of a map.",
+  "typescript_unsupported": "TypeScript mcpServers takes only an object, not JSON text.",
   "scenario": "one-shot",
   "options": {
     "mcp_servers": "{\"mcpServers\": {\"x\": {\"command\": \"run-x\"}}}"

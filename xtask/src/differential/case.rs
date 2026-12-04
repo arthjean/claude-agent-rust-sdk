@@ -29,6 +29,9 @@ pub struct Case {
     pub process_env: Vec<(String, String)>,
     /// Groups of frame labels compared as sets.
     pub unordered: Vec<Vec<String>>,
+    /// Why the TypeScript SDK cannot play the case, when it cannot: a run
+    /// with `--typescript` then compares Python and Rust only.
+    pub typescript_unsupported: Option<String>,
 }
 
 impl Case {
@@ -184,12 +187,17 @@ fn load_one(path: &Path, text: String, mut value: Value, scenarios: &Path) -> Re
                 .collect()
         })
         .collect();
+    let typescript_unsupported = value
+        .get("typescript_unsupported")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     Ok(Case {
         name,
         text,
         value,
         process_env,
         unordered,
+        typescript_unsupported,
     })
 }
 
