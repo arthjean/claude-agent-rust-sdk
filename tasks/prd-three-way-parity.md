@@ -9,6 +9,9 @@
 | 1.1 | 2026-12-03 | Arthur Jean | US-094: against the reference CLI 2.1.335, the `offline-cli` test `the_pinned_cli_answers_the_handshake_and_reports_its_version` fails only on its version check (the CLI reports 2.1.335, the test expects `CLI_VERSION` 2.1.332). No aligned row covers that check, so none reopens; the job skips the test under row TR68 (gap, US-110), and US-098, which moves `CLI_VERSION` to the reference CLI, removes the skip. The other seven `offline_cli` tests and `project_directory_naming_matches_the_cli_without_calling_the_api` pass against 2.1.335 |
 | 1.2 | 2026-12-04 | Arthur Jean | US-096: the themes D16 (`matcher: null` against a missing matcher) and D17 (the key order of `systemPromptSnapshot` and `excludeDynamicSections`) get tables of their own in `parity/behaviors.toml`, `R4` and `out` as the audit decides them (`actions-b.tsv`: out of score), instead of the `themes` of CT3 and CT5 that US-092 lists. CT3 and CT5 are `R2` rows aligned on what the keys hold, and US-095 lets a `typescript-differs` entry name only a gap or a row ruled R0, R1, R3b, R3c, R3d or R4, so the six entries of these two themes name D16 and D17. No score moves: an `out` row is not scored |
 | 1.3 | 2026-12-04 | Arthur Jean | EP-021 review: US-098 gains the criterion that removes the `offline-cli` skip of `the_pinned_cli_answers_the_handshake_and_reports_its_version`, the story v1.1 names as the one that restores the test. The US-092 criteria of SE211 and SE213 name US-143 and US-146, the stories whose rows-closed lists hold them (they named US-142 and US-145, which close neither) |
+| 1.4 | 2026-12-04 | Arthur Jean | EP-022: US-098 is BLOCKED on its external dependency. On 2026-12-04 the newest upstream Python tag is still `v0.2.189` (CLI 2.1.332); main bundles CLI 2.1.336 (`4aa51e4`) and adds a code change, `4a6e2d9` "pass option values to the CLI as --flag=value (#1501)", so the first tag that bundles 2.1.335 or newer will likely read `verdict: needs-port`, with that change overlapping US-102. npm already lists TypeScript 0.3.336. US-100 recorded CLI 2.1.335 in `docs/validation/entrypoint-labels-2.1.335.md`: `sdk-rs` occurs 0 times, `sdk-cli` is in the four switches the story names and lists the agents `sdk-py` lists, so US-101 proceeded |
+| 1.5 | 2026-12-04 | Arthur Jean | EP-022, owner decision: the tested CLI is its own pin, apart from the Python tag. The crate bundles no CLI and the differential harness plays every SDK against `fake-claude`, so the CLI a Python tag bundles decides nothing the crate measures; waiting for that tag (US-098 as written) coupled `CLI_VERSION` to Python's release cadence. New command `cargo xtask cli-sync <2.1.N>` moves `CLI_VERSION`, its copies and the TypeScript SDK `0.3.N` that bundles it (`TS_SDK_VERSION`, `parity/drivers`, lockfile refreshed by npm with `--package-lock-only --ignore-scripts`), after checking that the registry's `0.3.N` declares `claudeCodeVersion` `2.1.N`. `upstream-sync <tag>` moves only the Python pin and refuses a tag that bundles a CLI newer than `CLI_VERSION`. US-098 is rewritten for this and done with `cli-sync 2.1.335`; the Python pin stays `v0.2.189` (CLI 2.1.332) until a tag carries code to port, `4a6e2d9` among it. The three-way `parity-diff` before and after the move gives the same 50 matching cases, so no row moves |
+| 1.6 | 2026-12-04 | Arthur Jean | EP-022 review: the epic outcome and the third criterion of US-099 follow changelog 1.5. The outcome no longer has the Python pin name the tested CLI release (it bundles no newer one), and the TypeScript issue gives the `cargo xtask cli-sync 2.1.N` command instead of an `upstream-sync` move with a Python tag |
 
 ## Problem Statement
 
@@ -513,7 +516,7 @@ The repository measures how closely `claude-agent-rust-sdk` behaves like both of
 - [ ] Given a tree installed from the same lockfile, when `parity-fetch` runs again, then npm is not run (unit test with a stand-in npm named by `PARITY_NPM`, which records its calls)
 - [ ] Given no `node` or `npm` (`--node` and `PARITY_NODE` name Node, `PARITY_NPM` names npm), or a Node older than the `engines.node` of the locked package, when `parity-fetch` runs, then it fails before any download and names the program and the minimum version
 - [ ] Given `cargo xtask parity-diff --check-requirements`, when the locked `zod` is outside the SDK's `peerDependencies.zod` range as the lockfile records it, then it fails and names both
-- [ ] Given any `xtask` command other than `upstream-sync` (US-098), then none runs `npm install` or rewrites the lockfile; `parity-fetch` runs only `npm ci`
+- [ ] Given any `xtask` command other than `cli-sync` (US-098, changelog 1.5), then none runs `npm install` or rewrites the lockfile; `parity-fetch` runs only `npm ci`
 - [ ] Given the `differential` job of `ci.yml`, then it runs `actions/setup-node` referenced by tag with a pinned `node-version` that satisfies the locked package's `engines.node`, and `.github/workflows/actions.lock` lists that action under `.github/workflows/ci.yml`
 - [ ] Given the `differential` job, then it restores an npm package cache keyed on the hash of `parity/drivers/package-lock.json` and then runs `cargo xtask parity-fetch`
 - [ ] Given a cache miss in the `differential` job, when `parity-fetch` runs, then npm downloads the package and checks it against the lockfile's `integrity`, and a mismatch fails the job instead of skipping TypeScript
@@ -630,10 +633,10 @@ The repository measures how closely `claude-agent-rust-sdk` behaves like both of
 
 ### EP-022: One pinned CLI, and an entrypoint it knows
 
-The Python pin, the CLI version the crate tests, and the TypeScript reference name one CLI release, 2.1.335 or newer, so the three sides the ledger compares are one consistent release. A Rust session reaches the CLI with an entrypoint label the CLI knows, `sdk-cli`, the label the CLI gives itself when an SDK sets none, so it gets the agents, the client platform and the SDK switches a Python session gets. `sdk-rs` stays one `env` value away for the day the CLI learns it. The default changes only after an offline record against CLI 2.1.335 confirms it.
+The CLI version the crate tests and the TypeScript reference name one CLI release, 2.1.335 or newer, and the Python pin bundles no newer one (changelog 1.5), so the CLI the crate warns about, the CLI CI runs offline and the CLI the TypeScript reference bundles are one release. A Rust session reaches the CLI with an entrypoint label the CLI knows, `sdk-cli`, the label the CLI gives itself when an SDK sets none, so it gets the agents, the client platform and the SDK switches a Python session gets. `sdk-rs` stays one `env` value away for the day the CLI learns it. The default changes only after an offline record against CLI 2.1.335 confirms it.
 
 **Definition of Done:**
-- The submodule pin is an upstream Python tag that bundles CLI 2.1.N with N of 335 or more, `CLI_VERSION` is `2.1.N`, `TS_SDK_VERSION` is `0.3.N`, and a test ties the two.
+- `CLI_VERSION` is `2.1.N` with N of 335 or more, `TS_SDK_VERSION` is `0.3.N`, a test ties the two, and the Python pin bundles no newer CLI (changelog 1.5).
 - `docs/validation/entrypoint-labels-2.1.335.md` records, without the API, what CLI 2.1.335 does with `sdk-py`, `sdk-cli`, `sdk-rs` and no label.
 - With default options the CLI receives `CLAUDE_CODE_ENTRYPOINT=sdk-cli`; with `env_var("CLAUDE_CODE_ENTRYPOINT", "sdk-rs")` it receives `sdk-rs`.
 - In `parity/behaviors.toml`, row TR32 (which carries theme D02) is `aligned`.
@@ -654,42 +657,25 @@ The Python pin, the CLI version the crate tests, and the TypeScript reference na
 - `crates/claude-agent-rust-sdk/src/lib.rs:352` (`CLI_VERSION`), `:359` (`UPSTREAM_SDK_VERSION`); `src/transport/environment.rs:9` (`ENTRYPOINT`), `:242-245`.
 - `docs/validation/entrypoint-label.md`, `docs/validation/entrypoint-switches-2.1.334.md`, `tasks/parity-audit-2-decisions.md:76-100`, `parity/differences.toml` `[wire.entrypoint-label]`.
 
-#### US-098: Move the pin to the Python tag that bundles CLI 2.1.335 or newer
-**Description:** As the SDK maintainer, I want the Python pin, the tested CLI and the TypeScript reference moved together to the first upstream Python tag that bundles CLI 2.1.335 or newer, so that the three references the ledger compares describe one CLI release, and a TypeScript reference that drifts from the pin fails a test.
+#### US-098: Move the tested CLI to 2.1.335 with the TypeScript SDK that bundles it
+**Description:** As the SDK maintainer, I want the CLI the crate is tested against and the TypeScript reference moved together, by a command of their own, to CLI 2.1.335, so that the CLI the crate warns about, the CLI CI runs offline and the CLI the TypeScript reference bundles are one release, and a TypeScript reference that drifts from `CLI_VERSION` fails a test. The Python pin moves on its own when a tag carries code to port (changelog 1.5).
 
 **Priority:** P0
-**Size:** M (L when the tag bundles a CLI newer than 2.1.335)
+**Size:** M
 **Dependencies:** Blocked by US-092, US-094, US-095, US-096, US-097
-**Dependency notes:** Blocked by US-092, US-094, US-095, US-096, US-097; external: an upstream Python release tag whose `_cli_version.py` names CLI 2.1.335 or newer. None exists on 2026-12-03: main `42ade7e` bundles 2.1.335 without a tag, and the daily `Upstream watch` workflow opens the issue "Port upstream release <tag>" when one appears.
-
-**Python reference:**
-- `src/claude_agent_sdk/_cli_version.py:3`: `__cli_version__ = "2.1.335"` on main.
-- `scripts/update_cli_version.py:2`: the script that bumps `_cli_version.py`; the three commits after `v0.2.189` (`6c77545`, `c34ea6b`, `42ade7e`) are "chore: bump bundled CLI version" and change only that file, so the expected verdict is `cli-only`.
-
-**TypeScript reference:**
-- `claude-agent-sdk-typescript/CHANGELOG.md:9` (0.3.335, "Updated to parity with Claude Code v2.1.335") and `:23` (0.3.334, v2.1.334): TS 0.3.N bundles CLI 2.1.N.
-- npm `package.json:103`: `"claudeCodeVersion": "2.1.335"`, which the fetch of US-094 checks.
 
 **Rust starting point:**
-- `xtask/src/release/sync.rs:21-94` (`UPSTREAM_COPIES`, 18 copies, among them `.github/workflows/ci.yml:377` and `.github/workflows/e2e.yml:15`), `:155-161` (the tag must read `vX.Y.Z` and exist), `:175-184` (the CLI version is read from `_cli_version.py`; only the SDK version must be newer), `:192` (`rewrite_copies`).
-- `xtask/src/release/repo.rs:252-263` (`Values`, the placeholders of a copy).
-- `TS_SDK_VERSION`, `parity/drivers/package.json` and `parity/drivers/package-lock.json` (US-094).
-- `.github/scripts/upstream-watch.sh`.
+- `xtask/src/release/sync.rs` (`UPSTREAM_COPIES`, `plan`), `xtask/src/release/repo.rs` (`Values`), `xtask/src/differential/typescript.rs` (`TS_SDK_VERSION`, `pins`, `reference_cli`).
+- `parity/drivers/package.json`, `parity/drivers/package-lock.json`; `.github/workflows/ci.yml` (job `offline-cli`), `.github/workflows/e2e.yml`.
 
 **Acceptance Criteria:**
-- [ ] Given the first upstream tag whose `_cli_version.py` names CLI 2.1.N with N of 335 or more, when `cargo xtask upstream-sync <tag>` runs, then it moves the pin and every copy of `UPSTREAM_COPIES`, and prints `verdict: cli-only` when upstream changed only `_cli_version.py` and the version files
-- [ ] Given the same run, then `TS_SDK_VERSION` and the SDK version of `parity/drivers/package.json` become `0.3.N`, and `parity/drivers/package-lock.json` is refreshed for that version by npm without install scripts
+- [ ] Given `cargo xtask cli-sync 2.1.N`, when the registry's `@anthropic-ai/claude-agent-sdk@0.3.N` declares `claudeCodeVersion` `2.1.N`, then it rewrites every copy of `CLI_COPIES` (`CLI_VERSION`, its copies, `TS_SDK_VERSION`, `package.json`), refreshes the lockfile with npm without install scripts, adds a `### Changed` entry under `## Unreleased`, and commits nothing
+- [ ] Given a version not newer than `CLI_VERSION`, not a `2.1.N` release, missing from the registry, whose TypeScript release declares another CLI, or whose lockfile refresh fails or names another version, then `cli-sync` fails naming the cause and leaves every file as it was
+- [ ] Given `cargo xtask upstream-sync <tag>`, then it moves only the Python pin, the upstream version and the commit, and refuses, before writing anything, a tag whose package bundles a CLI newer than `CLI_VERSION`, naming the `cli-sync` command to run first
 - [ ] Given an `xtask` unit test, when it reads `CLI_VERSION` from `src/lib.rs`, `TS_SDK_VERSION`, `package.json` and the lockfile, then `TS_SDK_VERSION` equals `0.3.` followed by the patch number of `CLI_VERSION` and the three TypeScript copies agree; otherwise it fails naming both versions
-- [ ] Given a tag whose CLI version is older than the pinned `CLI_VERSION`, when `upstream-sync` runs, then it fails before writing anything and names both CLI versions
-- [ ] Given no `0.3.N` of `@anthropic-ai/claude-agent-sdk` on the npm registry, when `upstream-sync` runs, then it fails before writing anything and names the missing version; the story then waits for the TypeScript release
-- [ ] Given `upstream-sync` prints `verdict: needs-port`, then the story is `BLOCKED`: the staged move is reverted, and the PRD changelog lists what `upstream-diff` printed, for a port story to be added before US-173
-- [ ] Given the move, when `cargo xtask parity-fetch` runs, then the installed TypeScript package declares `claudeCodeVersion` equal to the new `CLI_VERSION`
-- [ ] Given the three-way `cargo xtask parity-diff` run before the move and the run after it, then the PRD changelog lists every case whose lines changed beyond the values written as tokens, and every row of `parity/behaviors.toml` whose wire behavior changed is set to the status the rule now selects (`gap` with a story, or `aligned` with `evidence`)
-- [ ] Given a tag that bundles CLI 2.1.N with N above 335, then each substring the PRD quotes from CLI 2.1.335 as evidence for an R1 row is searched in CLI 2.1.N with `LC_ALL=C grep -a -F`, and the PRD changelog lists each one not found with its row, which is reopened as `gap`
-- [ ] Given a tag that bundles CLI 2.1.N with N above 335, then the TypeScript references of the PRD move to 0.3.N: the changelog of `claude-agent-sdk-typescript` at tag `v0.3.N` is read for each release after 0.3.335, and each behavior change it lists is matched to a row of `parity/behaviors.toml` in the PRD changelog, the row reopened as `gap` when Rust no longer matches the rule's target
-- [ ] Given the move, then the `offline-cli` job of `ci.yml` no longer passes `--skip the_pinned_cli_answers_the_handshake_and_reports_its_version`, its comment is gone, and the test passes against the reference CLI
-- [ ] Given the move, then `CLAUDE_CODE_VERSION` of `.github/workflows/ci.yml` (job `offline-cli`) and of `.github/workflows/e2e.yml` reads `2.1.N`, and `CHANGELOG.md` holds the `### Changed` entry that `upstream-sync` writes under `## Unreleased`
-- [ ] In `parity/behaviors.toml`, every row the move reclassified holds the status, `story` or `evidence` the criteria above set, and no other row changed
+- [ ] Given `cli-sync 2.1.335` run on this repository, then `CLI_VERSION` and `CLAUDE_CODE_VERSION` of `ci.yml` (job `offline-cli`) and `e2e.yml` read `2.1.335`, the `offline-cli` job no longer skips `the_pinned_cli_answers_the_handshake_and_reports_its_version`, and the `offline_cli` suite passes against CLI 2.1.335
+- [ ] Given the three-way `cargo xtask parity-diff` run before the move and after it, then the PRD changelog lists every case whose lines changed beyond the values written as tokens, and every row of `parity/behaviors.toml` whose wire behavior changed gets the status the rule selects
+- [ ] Given `AGENTS.md`, `RELEASING.md`, `README.md` and the usage of xtask, then each names `cargo xtask cli-sync` and what it moves, and the `Port TypeScript release` issue gives the `cli-sync` command
 
 #### US-099: Watch TypeScript SDK releases
 **Description:** As the SDK maintainer, I want the daily `Upstream watch` to open one issue per release of `@anthropic-ai/claude-agent-sdk` newer than `TS_SDK_VERSION`, carrying that release's changelog, so that a TypeScript behavior change reaches the ledger the day it ships. The audit missed 0.3.333, which changed the default MCP delivery, because nothing watched TypeScript.
@@ -715,7 +701,7 @@ The Python pin, the CLI version the crate tests, and the TypeScript reference na
 **Acceptance Criteria:**
 - [ ] Given a stand-in `npm` whose `npm view @anthropic-ai/claude-agent-sdk versions --json` lists 0.3.334, the pinned 0.3.335, 0.3.336, 0.3.337 and 0.3.338-beta.1, when `upstream-watch.sh detect-typescript` runs, then it lists 0.3.336 and 0.3.337 in that order, and neither the pin, an older version nor a prerelease
 - [ ] Given a registry whose newest stable version is the pin, when `detect-typescript` runs, then it exits 0, prints that TypeScript is up to date with the pinned version, and lists nothing
-- [ ] Given a listed version, when the body of its issue is written, then it names the version, the pinned version read from `parity/drivers/package.json`, the CLI 2.1.N that 0.3.N bundles, the section `## <version>` of `CHANGELOG.md` of `anthropics/claude-agent-sdk-typescript` read through `gh api`, and that the move goes through `cargo xtask upstream-sync` with the Python tag that bundles the same CLI
+- [ ] Given a listed version, when the body of its issue is written, then it names the version, the pinned version read from `parity/drivers/package.json`, the CLI 2.1.N that 0.3.N bundles, the section `## <version>` of `CHANGELOG.md` of `anthropics/claude-agent-sdk-typescript` read through `gh api`, and the `cargo xtask cli-sync 2.1.N` command that moves the tested CLI and the TypeScript reference together (changelog 1.5)
 - [ ] Given a changelog without a section for the version, then the body says so instead of quoting a section
 - [ ] Given each listed version, when `upstream-watch.sh report-typescript <version> <body-file>` runs, then it opens one issue titled `Port TypeScript release <version>`, and with `--dry-run` it prints the issue instead
 - [ ] Given an issue with that title, open or closed, when `report-typescript` runs, then it opens none and names the existing issue

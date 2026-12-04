@@ -17,10 +17,10 @@
     {
       "id": "EP-022",
       "title": "One pinned CLI, and an entrypoint it knows",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P0",
       "stories_total": 4,
-      "stories_done": 0
+      "stories_done": 4
     },
     {
       "id": "EP-023",
@@ -207,9 +207,9 @@
     },
     {
       "id": "US-098",
-      "title": "Move the pin to the Python tag that bundles CLI 2.1.335 or newer",
+      "title": "Move the tested CLI to 2.1.335 with the TypeScript SDK that bundles it",
       "epic": "EP-022",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P0",
       "blocked_by": [
         "US-092",
@@ -218,48 +218,48 @@
         "US-096",
         "US-097"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-04",
+      "completed_at": "2026-12-04",
+      "reviewed_at": "2026-12-04"
     },
     {
       "id": "US-099",
       "title": "Watch TypeScript SDK releases",
       "epic": "EP-022",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "blocked_by": [
         "US-094"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-04",
+      "completed_at": "2026-12-04",
+      "reviewed_at": "2026-12-04"
     },
     {
       "id": "US-100",
       "title": "Validate assumption: what CLI 2.1.335 does with sdk-rs, sdk-cli and sdk-py",
       "epic": "EP-022",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P0",
       "blocked_by": [],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-04",
+      "completed_at": "2026-12-04",
+      "reviewed_at": "2026-12-04"
     },
     {
       "id": "US-101",
       "title": "Send sdk-cli by default and sdk-rs on request",
       "epic": "EP-022",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P0",
       "blocked_by": [
         "US-092",
         "US-094",
         "US-100"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-04",
+      "completed_at": "2026-12-04",
+      "reviewed_at": "2026-12-04"
     },
     {
       "id": "US-102",
