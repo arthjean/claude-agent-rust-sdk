@@ -38,8 +38,13 @@ usage: cargo xtask <command>
                         (verdict: cli-only) or the change needs a port
                         (verdict: needs-port)
   upstream-sync <tag>   move the upstream pin to <tag> and every copy of the
-                        pinned SDK version, CLI version, and commit; print
-                        the verdict
+                        pinned SDK version and commit; print the verdict
+                        (refused when <tag> bundles a CLI newer than
+                        CLI_VERSION)
+  cli-sync <2.1.N>      move the tested CLI (CLI_VERSION and its copies) and
+                        the TypeScript SDK 0.3.N that bundles it
+                        (TS_SDK_VERSION, parity/drivers and its lockfile,
+                        refreshed by npm without install scripts)
   release prepare <patch|minor|X.Y.Z[-pre]>
                         move the crate version everywhere, regenerate the
                         generated pages, and turn `## Unreleased` of
@@ -93,6 +98,7 @@ fn main() -> ExitCode {
         Some("parity-page") => parity::run_page(rest),
         Some("upstream-diff") => parity::run_diff(rest),
         Some("upstream-sync") => release::run_sync(rest),
+        Some("cli-sync") => release::run_cli_sync(rest),
         Some("release") => release::run(rest),
         Some("changelog-section") => release::run_section(rest),
         Some("semver-check") => semver::run(rest),

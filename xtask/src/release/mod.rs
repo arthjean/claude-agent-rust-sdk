@@ -6,6 +6,7 @@
 //! settings, and the owner pushes them. A refused command changes no file.
 
 mod changelog;
+mod cli_sync;
 mod prepare;
 mod repo;
 mod sync;
@@ -42,6 +43,10 @@ pub fn run(arguments: &[String]) -> ExitCode {
 /// `cargo xtask upstream-sync <tag>`.
 pub fn run_sync(arguments: &[String]) -> ExitCode {
     outcome("upstream-sync", sync::run(arguments))
+}
+
+pub fn run_cli_sync(arguments: &[String]) -> ExitCode {
+    outcome("cli-sync", cli_sync::run(arguments))
 }
 
 /// `cargo xtask changelog-section <version>`: prints the body of the

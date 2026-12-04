@@ -1,7 +1,12 @@
 //! `cargo xtask upstream-sync <tag>`: moves the upstream submodule pin to
-//! a release tag and every copy of the pinned versions with it, then says
-//! whether the upstream change was only a version bump (`cli-only`) or
-//! needs a port (`needs-port`).
+//! a release tag and every copy of the upstream version and commit with
+//! it, then says whether the upstream change was only a version bump
+//! (`cli-only`) or needs a port (`needs-port`).
+//!
+//! The tested CLI (`CLI_VERSION`) does not follow the Python tag: it moves
+//! through `cargo xtask cli-sync`. A tag whose package bundles a CLI newer
+//! than `CLI_VERSION` is refused, so the Python reference never describes a
+//! newer CLI than the one the crate is tested against.
 //!
 //! The new pin is staged (`git add` of the submodule), because the policy
 //! tests read the pin from the index. The command commits nothing and runs
@@ -16,28 +21,19 @@ use super::repo::{self, Pinned, Repo, Transaction, Values};
 use super::version::Version;
 use crate::parity::diff::{self, Verdict};
 
-/// Every copy of the upstream SDK version (`{sdk}`), the CLI version
-/// (`{cli}`), and the upstream commit (`{commit}`) the policy tests pin.
-pub const UPSTREAM_COPIES: [Pinned; 18] = [
-    Pinned {
-        file: repo::LIBRARY_ROOT,
-        template: "pub const CLI_VERSION: &str = \"{cli}\";",
-    },
+/// Every copy of the upstream SDK version (`{sdk}`) and the upstream commit
+/// (`{commit}`) the policy tests pin. The CLI version is not among them:
+/// the crate runs the installed CLI and bundles none, so the version it is
+/// tested against moves on its own, through `cargo xtask cli-sync`
+/// ([`super::cli_sync::CLI_COPIES`]).
+pub const UPSTREAM_COPIES: [Pinned; 7] = [
     Pinned {
         file: repo::LIBRARY_ROOT,
         template: "pub const UPSTREAM_SDK_VERSION: &str = \"{sdk}\";",
     },
     Pinned {
-        file: repo::LIBRARY_ROOT,
-        template: "//! {cli} ([`CLI_VERSION`])",
-    },
-    Pinned {
         file: "README.md",
         template: "Claude Agent SDK, version {sdk}.",
-    },
-    Pinned {
-        file: "README.md",
-        template: "against {cli} and logs a warning",
     },
     Pinned {
         file: "docs/migration.md",
@@ -52,48 +48,17 @@ pub const UPSTREAM_COPIES: [Pinned; 18] = [
         template: "{commit} (v{sdk}).",
     },
     Pinned {
-        file: ".github/workflows/e2e.yml",
-        template: "CLAUDE_CODE_VERSION: {cli}\n",
-    },
-    Pinned {
-        file: ".github/workflows/ci.yml",
-        template: "CLAUDE_CODE_VERSION: {reference_cli}\n",
-    },
-    Pinned {
         file: "crates/claude-agent-rust-sdk/tests/workspace.rs",
         template: "const UPSTREAM_COMMIT: &str = \"{commit}\";",
     },
     Pinned {
         file: "crates/claude-agent-rust-sdk/tests/workspace.rs",
-        template: "CLI_VERSION, \"{cli}\");",
-    },
-    Pinned {
-        file: "crates/claude-agent-rust-sdk/tests/workspace.rs",
         template: "UPSTREAM_SDK_VERSION, \"{sdk}\");",
-    },
-    Pinned {
-        file: "crates/fake-claude/src/scenario.rs",
-        template: "DEFAULT_VERSION: &str = \"{cli}\";",
-    },
-    Pinned {
-        file: "crates/fake-claude/src/scenario.rs",
-        template: "\"claude_code_version\": \"{cli}\",",
-    },
-    Pinned {
-        file: "crates/fake-claude/src/scenario.rs",
-        template: "Some(\"{cli}\")",
-    },
-    Pinned {
-        file: "crates/fake-claude/tests/cli.rs",
-        template: "\"{cli} (fake-claude)\"",
-    },
-    Pinned {
-        file: "crates/fake-claude/tests/cli.rs",
-        template: "[\"claude_code_version\"], \"{cli}\");",
     },
 ];
 
-const CLI_FILE: &str = "src/claude_agent_sdk/_cli_version.py";
+/// The module of the upstream package that names the CLI it bundles.
+pub const CLI_FILE: &str = "src/claude_agent_sdk/_cli_version.py";
 
 struct Arguments {
     tag: String,
@@ -128,7 +93,7 @@ fn parse(arguments: &[String]) -> Result<Arguments, String> {
 }
 
 /// The `__cli_version__ = "..."` of `_cli_version.py`.
-fn cli_version(text: &str) -> Option<String> {
+pub fn cli_version(text: &str) -> Option<String> {
     text.lines().find_map(|line| {
         let value = line.trim().strip_prefix("__cli_version__")?.trim_start();
         let value = value.strip_prefix('=')?.trim();
@@ -139,6 +104,8 @@ fn cli_version(text: &str) -> Option<String> {
 struct Plan {
     old: Values,
     new: Values,
+    /// The CLI the upstream package bundles at the new pin.
+    bundled_cli: String,
     target: String,
     verdict: Verdict,
     report: String,
@@ -164,7 +131,6 @@ fn plan(repo: &Repo, tag: &str) -> Result<Plan, String> {
         sdk: repo.library_constant(repo::SDK_CONSTANT)?,
         cli: repo.library_constant(repo::CLI_CONSTANT)?,
         commit: pin.clone(),
-        reference_cli: reference_cli()?,
         ..Values::default()
     };
     let sdk = crate::differential::ledger::pyproject_version(&diff::show(
@@ -183,11 +149,16 @@ fn plan(repo: &Repo, tag: &str) -> Result<Plan, String> {
             old.sdk
         ));
     }
+    if Version::parse(&cli)? > Version::parse(&old.cli)? {
+        return Err(format!(
+            "{tag} bundles CLI {cli}, newer than the tested CLI_VERSION {}; move the CLI first with `cargo xtask cli-sync {cli}`",
+            old.cli
+        ));
+    }
     let new = Values {
         sdk,
-        cli,
+        cli: old.cli.clone(),
         commit: target.clone(),
-        reference_cli: reference_cli()?,
         ..Values::default()
     };
 
@@ -195,12 +166,7 @@ fn plan(repo: &Repo, tag: &str) -> Result<Plan, String> {
     let mut log = Changelog::parse(&repo.read("CHANGELOG.md")?);
     log.add_unreleased_entry(
         "Changed",
-        &format!(
-            "{}Python SDK {} and CLI {}.",
-            changelog::SYNC_ENTRY_PREFIX,
-            new.sdk,
-            new.cli
-        ),
+        &format!("{}Python SDK {}.", changelog::SYNC_ENTRY_PREFIX, new.sdk),
     )?;
     files.push(("CHANGELOG.md".to_owned(), log.render()));
 
@@ -216,6 +182,7 @@ fn plan(repo: &Repo, tag: &str) -> Result<Plan, String> {
     Ok(Plan {
         old,
         new,
+        bundled_cli: cli,
         target,
         verdict,
         report,
@@ -259,8 +226,8 @@ fn summary(plan: &Plan, tag: &str) -> String {
     );
     let _ = writeln!(
         text,
-        "Python SDK {} -> {}, CLI {} -> {}",
-        plan.old.sdk, plan.new.sdk, plan.old.cli, plan.new.cli
+        "Python SDK {} -> {} (bundles CLI {}; the tested CLI stays {})",
+        plan.old.sdk, plan.new.sdk, plan.bundled_cli, plan.new.cli
     );
     let _ = writeln!(text, "verdict: {}", plan.verdict.word());
     match plan.verdict {
@@ -279,14 +246,6 @@ fn summary(plan: &Plan, tag: &str) -> String {
         }
     }
     text
-}
-
-/// The reference CLI: the CLI the pinned TypeScript SDK bundles, which the
-/// `offline-cli` job of `ci.yml` installs. It moves with `TS_SDK_VERSION`.
-fn reference_cli() -> Result<String, String> {
-    use crate::differential::typescript::{TS_SDK_VERSION, reference_cli};
-    reference_cli(TS_SDK_VERSION)
-        .ok_or_else(|| format!("TS_SDK_VERSION {TS_SDK_VERSION} is not a 0.3.N release"))
 }
 
 /// Runs the command.
@@ -324,7 +283,6 @@ mod tests {
                 .unwrap()
                 .trim()
                 .to_owned(),
-            reference_cli: reference_cli().unwrap(),
             ..Values::default()
         };
         repo::rewrite_copies(&repo, &UPSTREAM_COPIES, &current, &current).unwrap();

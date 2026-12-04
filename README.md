@@ -26,7 +26,7 @@ differences found but not yet classified.
 - Rust 1.88 or newer, with tokio as the async runtime.
 - The Claude Code CLI installed on the machine that runs your program. The
   crate does not bundle it. Version 2.0.0 is the minimum; the crate is tested
-  against 2.1.332 and logs a warning when the CLI reports another version.
+  against 2.1.335 and logs a warning when the CLI reports another version.
   To run a fixed release instead of one that updates itself, set `cli_path`,
   or place the executable in the directory the crate reserves for it and
   searches before `PATH`: `~/.local/share/claude-agent-rust-sdk/cli`
@@ -228,7 +228,8 @@ cargo xtask parity-report          print how much of upstream is implemented
 cargo xtask parity-score           print the three-way score of parity/behaviors.toml
 cargo xtask parity-page            regenerate the measured region of docs/parity.md
 cargo xtask upstream-diff <tag>    list what upstream changed up to a tag, with its verdict
-cargo xtask upstream-sync <tag>    move the upstream pin and every copy of the pinned versions
+cargo xtask upstream-sync <tag>    move the upstream pin and every copy of its version and commit
+cargo xtask cli-sync <2.1.N>       move the tested CLI and the TypeScript SDK that bundles it
 cargo xtask release prepare <bump> move the crate version and write the changelog section
 cargo xtask release tag            run the checks, then create the release commit and tag
 cargo xtask changelog-section <v>  print the changelog section of a version
@@ -259,11 +260,14 @@ the arguments of the callbacks). It needs Python
 manager), with the TypeScript SDK installed by `cargo xtask parity-fetch`; see
 [`parity/README.md`](https://github.com/arthjean/claude-agent-rust-sdk/blob/main/parity/README.md).
 
-Once a day, the `Upstream watch` workflow compares the newest release of the
-Python SDK with the submodule pin and, when the release is newer, opens one
-issue with the verdict (`cli-only` when only versions moved, `needs-port`
-otherwise), the `cargo xtask upstream-sync <tag>` command that starts the port,
-what `cargo xtask upstream-diff` lists, and the release's changelog.
+Once a day, the `Upstream watch` workflow watches both reference SDKs. It
+compares the newest release of the Python SDK with the submodule pin and, when
+the release is newer, opens one issue with the verdict (`cli-only` when only
+versions moved, `needs-port` otherwise), the `cargo xtask upstream-sync <tag>`
+command that starts the port, what `cargo xtask upstream-diff` lists, and the
+release's changelog. It also opens one issue, titled `Port TypeScript release
+<version>`, per stable release of the TypeScript SDK newer than the version
+the differential harness pins, with the CLI it bundles and its changelog.
 
 A pushed `v*` tag publishes both crates through crates.io trusted publishing;
 [`RELEASING.md`](https://github.com/arthjean/claude-agent-rust-sdk/blob/main/RELEASING.md)

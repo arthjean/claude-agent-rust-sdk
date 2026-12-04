@@ -9,10 +9,12 @@
 //! against its hash, with install scripts disabled, without the optional
 //! platform packages that carry the CLI binary, and without the peer
 //! dependencies the driver does not import. It never runs `npm install`
-//! and never rewrites the lockfile.
+//! and never rewrites the lockfile; only `cargo xtask cli-sync` refreshes it.
 //!
 //! The TypeScript release `0.3.N` bundles the CLI `2.1.N`: that CLI is the
-//! reference CLI of the parity rule ([`reference_cli`]).
+//! reference CLI of the parity rule ([`reference_cli`]), and it is the CLI
+//! the crate is tested against (`CLI_VERSION`): `cargo xtask cli-sync`
+//! moves both.
 //!
 //! Options of `parity-fetch`: `--node <path>` (default: `PARITY_NODE`, then
 //! `node`), `--parity <path>`, `--into <directory>`. `PARITY_NPM` names npm
@@ -441,7 +443,6 @@ mod tests {
     fn the_constant_the_manifest_and_the_lockfile_name_the_same_sdk_version() {
         let pins = pins(&repository_drivers(), TS_SDK_VERSION).unwrap();
         assert_eq!(pins.sdk, TS_SDK_VERSION);
-        assert_eq!(TS_SDK_VERSION, "0.3.335");
     }
 
     #[test]
@@ -480,7 +481,6 @@ mod tests {
         assert_eq!(reference_cli("0.3.335").as_deref(), Some("2.1.335"));
         assert_eq!(reference_cli("1.0.0"), None);
         let derived = reference_cli_of(&repository_drivers()).unwrap();
-        assert_eq!(derived, "2.1.335");
         assert_eq!(Some(derived), reference_cli(TS_SDK_VERSION));
     }
 

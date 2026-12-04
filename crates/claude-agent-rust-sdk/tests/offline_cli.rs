@@ -134,17 +134,36 @@ async fn options_reach_the_pinned_cli_as_its_init_message_reports_them() {
     );
 }
 
-/// CLI 2.1.329 adds its built-in `claude-code-guide` agent for every
-/// entrypoint that is not an SDK it knows (`sdk-ts`, `sdk-py`, `sdk-cli`),
-/// so a session started with the `sdk-rs` label lists it where a Python
-/// session does not, and the description of the Agent tool the model sees
-/// differs. The assertion flips once the CLI knows `sdk-rs` (see
-/// `[wire.entrypoint-label]` in `parity/differences.toml`).
+/// CLI 2.1.335 adds its built-in `claude-code-guide` agent for every
+/// entrypoint that is not an SDK it knows (`sdk-ts`, `sdk-py`, `sdk-cli`).
+/// With default options the crate sends `sdk-cli`, so a session lists the
+/// agents a Python session lists (`docs/validation/entrypoint-labels-2.1.335.md`).
 #[tokio::test]
 #[ignore = "runs the real CLI, without the API; pass --ignored"]
-async fn a_session_with_the_sdk_rs_entrypoint_lists_the_agent_a_python_session_does_not() {
+async fn a_session_with_default_options_lists_no_claude_code_guide_agent() {
     let offline = Offline::new();
     let (_, init) = handshake(offline.options().build().unwrap()).await;
+    let agents = init.agents.unwrap_or_default();
+    assert!(
+        !agents.iter().any(|agent| agent == "claude-code-guide"),
+        "the CLI added claude-code-guide under the default label: {agents:?}"
+    );
+}
+
+/// The `sdk-rs` label, sent through `env`, is unknown to CLI 2.1.335, which
+/// treats the session as no SDK and adds `claude-code-guide`. The assertion
+/// flips once the CLI knows `sdk-rs` (see `[wire.entrypoint-label]` in
+/// `parity/differences.toml`).
+#[tokio::test]
+#[ignore = "runs the real CLI, without the API; pass --ignored"]
+async fn a_session_with_the_sdk_rs_entrypoint_in_env_lists_the_claude_code_guide_agent() {
+    let offline = Offline::new();
+    let options = offline
+        .options()
+        .env_var("CLAUDE_CODE_ENTRYPOINT", "sdk-rs")
+        .build()
+        .unwrap();
+    let (_, init) = handshake(options).await;
     let agents = init.agents.unwrap_or_default();
     assert!(
         agents.iter().any(|agent| agent == "claude-code-guide"),

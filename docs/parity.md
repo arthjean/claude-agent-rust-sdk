@@ -36,13 +36,13 @@ Each row of `parity/behaviors.toml` is one observable behavior of the Python and
 
 | Area | Aligned of scored | Score | Out of score | Excluded |
 |---|---|---|---|---|
-| transport | 56 of 89 | 62/100 | 4 | 0 |
+| transport | 57 of 89 | 64/100 | 4 | 0 |
 | control | 65 of 89 | 73/100 | 8 | 0 |
 | mcp | 46 of 65 | 70/100 | 12 | 0 |
 | types | 30 of 46 | 65/100 | 7 | 0 |
 | sessions | 96 of 145 | 66/100 | 12 | 0 |
 | wire | 2 of 3 | 66/100 | 4 | 0 |
-| **Behaviors** | 295 of 437 | 67/100 | 47 | 0 |
+| **Behaviors** | 296 of 437 | 67/100 | 47 | 0 |
 
 TypeScript-only features in scope (clause R5): 2 of 54 (3/100), implemented of in scope; 36 out of score, 48 excluded.
 
@@ -70,7 +70,7 @@ Every name of the upstream `__all__` is listed in `parity/surface.toml`, and eve
 
 287 differences are reviewed and accepted: 195 on the wire and 14 in what the application observes, found by `cargo xtask parity-diff`, and 78 in behavior, each shown by a Rust test. They are listed in `parity/differences.toml`.
 
-### Deliberate choices (54)
+### Deliberate choices (53)
 
 Rust chose another form on purpose; the CLI accepts both.
 
@@ -78,8 +78,7 @@ Rust chose another form on purpose; the CLI accepts both.
 |---|---|---|---|---|---|
 | `arg --max-budget-usd` on the wire | `"1e-05"` | nothing | `"1e-5"` | Python writes the budget with str() (subprocess_cli.py:563), Rust with the shortest round-trip form of f64. The two agree for fractional amounts and differ in exponent form and for a whole number (next entry); the CLI parses each spelling to the same number. | differential case `budget-in-exponent-form` |
 | `arg --max-budget-usd` on the wire | `"5"` | nothing | `"5.0"` | Rust types the budget as `f64`, so a whole-dollar amount is written as a float, where Python writes the `int` it was given with str(). The CLI parses both to the same number. | differential case `budget-as-integer` |
-| `env CLAUDE_CODE_ENTRYPOINT` on the wire | `"sdk-py"` | `"sdk-ts"` | `"sdk-rs"` | Each SDK names itself to the CLI (subprocess_cli.py:767 sets sdk-py), and sending sdk-py would report Rust sessions as Python ones. CLI 2.1.334 does not know sdk-rs: it treats the session as no SDK, so the model sees the extra claude-code-guide agent, API requests carry the client platform of the interactive CLI, and telemetry counts another client (docs/validation/entrypoint-label.md, measured on 2.1.329). Two later switches also leave sdk-rs out while including sdk-py: the per-model client settings (from 2.1.331) and the 400,000-token auto-compact default (from 2.1.334); a caller gets that window back with CLAUDE_CODE_AUTO_COMPACT_WINDOW or the autoCompactWindow setting (docs/validation/entrypoint-switches-2.1.334.md). Only the CLI can close this; until then every Rust session differs from a Python one there. | every differential case |
-| `env CLAUDE_CODE_ENTRYPOINT` on the wire | `"sdk-py"` | `"outer-app"` | `"sdk-rs"` | The label difference of entrypoint-label, where the program inherits a CLAUDE_CODE_ENTRYPOINT: TypeScript sets sdk-ts only when the variable is unset, so the inherited value reaches the CLI; Python and Rust overwrite it with their own label. Row TR33 (R3d) keeps Python's overwrite. | differential case `inherited-environment` |
+| `env CLAUDE_CODE_ENTRYPOINT` on the wire | `"sdk-py"` | `"outer-app"` | `"sdk-cli"` | The label difference of entrypoint-label, where the program inherits a CLAUDE_CODE_ENTRYPOINT: TypeScript sets sdk-ts only when the variable is unset, so the inherited value reaches the CLI; Python and Rust overwrite it with their own label. Row TR33 (R3d) keeps Python's overwrite. | differential case `inherited-environment` |
 | `frame control_response:hook-1 /response/response (key order)` on the wire | `["decision","reason","systemMessage","hookSpecificOutput"]` | `["decision","reason","systemMessage","hookSpecificOutput"]` | `["decision","systemMessage","reason","hookSpecificOutput"]` | Python sends the dict the callback built, in the order it wrote the keys (query.py:704-709); the typed Rust SyncHookOutput writes its fields in the order upstream SyncHookJSONOutput declares them (types.py:815-852). The CLI reads the object by key. | differential case `hook-callback` |
 | `frame control_response:hook-2 /response/response (key order)` on the wire | `["continue","stopReason","suppressOutput"]` | `["continue","stopReason","suppressOutput"]` | `["continue","suppressOutput","stopReason"]` | Same cause as hook-output-key-order: field declaration order of SyncHookJSONOutput on the Rust side, the callback's own order on the Python side. | differential case `hook-callback` |
 | `arg --mcp-config` on the wire | `{"mcpServers":{"local":{"type":"stdio","command":"node","args":["server.js"],"env":{"TOKEN":"secret-env-value"}},"remote":{"type":"http","url":"https://example.invalid/mcp","headers":{"Authorization":"Bearer secret-header-value"}}}}` | nothing | nothing | With no in-process server, nothing is left for --mcp-config, so the secrets of both servers stay off the command line. The Rust default (McpServersDelivery::Initialize) follows the TypeScript SDK, which made the initialize request its default delivery in 0.3.333: the arguments of a process can be read by the other users of the machine, and a server's env or headers often hold secrets. Python always passes every server on the command line (subprocess_cli.py:616-641). In-process servers, a JSON text, and a path stay on --mcp-config; McpServersDelivery::Argv restores the Python command line. Needs CLI 2.1.326 or newer (docs/validation/mcp-servers-over-initialize.md). | differential case `mcp-servers-over-initialize` |
@@ -131,12 +130,13 @@ Rust chose another form on purpose; the CLI accepts both.
 | Validation of tool arguments against the schema | Always on: every call is validated with `jsonschema` before the handler runs. (upstream `src/claude_agent_sdk/__init__.py:630`) | not compared | On with the `jsonschema` feature, a default feature; a build with `default-features = false` hands the arguments to a raw tool as the model sent them, and a typed tool still checks them with `serde`. | The validator is the heaviest dependency of the crate; a program that checks its arguments itself can leave it out, and the default keeps the Python behavior. | `crates/claude-agent-rust-sdk/tests/sdk_mcp.rs::raw_tool_arguments_are_validated_only_with_the_jsonschema_feature` |
 | Environment variables that differ only in case, on Windows | Merged as distinct keys of a dictionary. (upstream `src/claude_agent_sdk/_internal/transport/subprocess_cli.py:764-770`) | not compared | Matched without regard to case, as Windows does, so an option replaces the inherited variable. | Windows keeps one variable per case-insensitive name; two keys would leave which one wins undefined. | `crates/claude-agent-rust-sdk/src/lib.rs::transport::environment::tests::windows_names_are_matched_without_regard_to_case` |
 
-### Rust follows the CLI (4)
+### Rust follows the CLI (5)
 
 Rust does what the CLI does where Python does not.
 
 | Difference | Python | TypeScript | Rust | Reason | Shown by |
 |---|---|---|---|---|---|
+| `env CLAUDE_CODE_ENTRYPOINT` on the wire | `"sdk-py"` | `"sdk-ts"` | `"sdk-cli"` | Rule R1: the CLI decides what a label gets, and Rust sends sdk-cli, the label CLI 2.1.335 gives itself when it runs under an SDK that sets none, so it claims no other SDK's label. sdk-cli shares with sdk-py the SDK-session test, the claude_code_sdk client platform, the per-model client settings and the 400,000-token auto-compact default, and the init agents of an offline run match sdk-py's (docs/validation/entrypoint-labels-2.1.335.md). It misses the three switches the CLI reserves for sdk-ts and sdk-py: the request attributes, the source of the model choice (sdk_option) and the publish context (sdk); telemetry counts the session as sdk-cli. The CLI does not know sdk-rs, which a caller still sends with env_var("CLAUDE_CODE_ENTRYPOINT", "sdk-rs"). | every differential case |
 | Timestamps written into a transcript | Microseconds. (upstream `src/claude_agent_sdk/_internal/session_mutations.py:402`) | not compared | Milliseconds, as `Date.toISOString` in the CLI writes them. | The transcript is the CLI's file; Rust writes what the CLI writes. | `crates/claude-agent-rust-sdk/src/lib.rs::sessions::timestamp::tests::formats_like_javascript` |
 | The project directory name of a path outside ASCII | Characters are counted as code points, so an emoji is one character. (upstream `src/claude_agent_sdk/_internal/sessions.py:81-114`) | not compared | Characters are counted in UTF-16 units, as the CLI (JavaScript) counts them, so an emoji is two; validated against CLI 2.1.325 on Windows in `docs/validation/project-dir-naming.md` and CLI 2.1.329 on Linux in `docs/validation/project-dir-naming-linux.md`. | Python computes a name the CLI never creates, and finds no session there. | `crates/claude-agent-rust-sdk/src/lib.rs::sessions::paths::tests::sanitize_replaces_every_unit_outside_ascii_alphanumerics` |
 | The size and the 64 KiB head and tail of a session read from a store | Entries are serialized with `json.dumps(..., separators=(",", ":"))`, which escapes every character outside ASCII, so `file_size` and the windows the metadata is read from differ from the file the CLI writes for the same entries. (upstream `src/claude_agent_sdk/_internal/sessions.py:1765-1786`) | not compared | Entries are serialized compact with raw UTF-8, as the CLI writes the transcript: a session read from a store has the `file_size` and the windows of the local file. | The store path is meant to read what the disk path reads for the same transcript, and the CLI writes JSON with raw UTF-8. | `crates/claude-agent-rust-sdk/tests/session_store_helpers.rs::a_store_session_has_the_size_of_the_transcript_the_cli_writes` |

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Tests upstream-watch.sh against stand-ins for `gh` and `cargo`, so every
-# case runs offline and gives the same verdict each time. The upstream
+# Tests upstream-watch.sh against stand-ins for `gh`, `cargo` and `npm`, so
+# every case runs offline and gives the same verdict each time. The upstream
 # checkout is a git repository built by the test, with the pinned version
-# and a tagged newer release.
+# and a tagged newer release; the TypeScript pin is a package.json the test
+# writes. Needs git and jq.
 #
 # Run it with `bash .github/scripts/upstream-watch.test.sh`.
 set -uo pipefail
@@ -23,6 +24,17 @@ case "$1 ${2:-}" in
       exit 1
     fi
     cat "$FAKE/latest"
+    ;;
+  "api -H")
+    if [ "$*" != "api -H Accept: application/vnd.github.raw repos/anthropics/claude-agent-sdk-typescript/contents/CHANGELOG.md" ]; then
+      echo "gh stand-in: unexpected call: $*" >&2
+      exit 2
+    fi
+    if [ -e "$FAKE/changelog-fails" ]; then
+      echo "gh: HTTP 404" >&2
+      exit 1
+    fi
+    cat "$FAKE/ts-changelog"
     ;;
   "issue list")
     if [ -e "$FAKE/list-fails" ]; then
@@ -55,7 +67,21 @@ fi
 printf 'upstream-diff: 4720d36 (pinned) -> %s\nverdict: %s\n\nExported names: +1 -0\n  + NewExport\n' \
   "$3" "$(cat "$FAKE/verdict" 2> /dev/null || echo needs-port)"
 EOF
-chmod +x "$root/bin/gh" "$root/bin/cargo"
+cat > "$root/bin/npm" << 'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "npm $*" >> "$FAKE/calls"
+if [ "$*" != "view @anthropic-ai/claude-agent-sdk versions --json" ]; then
+  echo "npm stand-in: unexpected call: $*" >&2
+  exit 2
+fi
+if [ -e "$FAKE/npm-fails" ]; then
+  echo "npm error code ECONNREFUSED" >&2
+  exit 1
+fi
+cat "$FAKE/npm-versions"
+EOF
+chmod +x "$root/bin/gh" "$root/bin/cargo" "$root/bin/npm"
 
 # The upstream checkout: the pin at 0.2.182, and a tag v0.2.183 whose
 # changelog has a section for it.
@@ -85,11 +111,17 @@ new_case() {
   FAKE="$(mktemp -d "$root/case.XXXXXX")"
   export FAKE
   : > "$FAKE/calls"
+  mkdir "$FAKE/bodies"
+  printf '{"dependencies":{"@anthropic-ai/claude-agent-sdk":"0.3.335","zod":"4.6.7"}}\n' > "$FAKE/package.json"
+  printf '# Changelog\n\n## 0.3.337\n\n- Changed the default of an option\n\n## 0.3.336\n\n- Updated to parity with Claude Code v2.1.336\n\n## 0.3.335\n\n- Pinned change\n' \
+    > "$FAKE/ts-changelog"
+  printf '["0.3.333","0.3.334","0.3.335","0.3.336","0.3.337","0.3.338-beta.1"]\n' > "$FAKE/npm-versions"
 }
 
 run() {
   PATH="$root/bin:$PATH" UPSTREAM_DIR="$upstream" GITHUB_REPOSITORY=owner/repo \
     GITHUB_OUTPUT="$FAKE/output" WATCH_BODY_FILE="$FAKE/body.md" \
+    TS_PACKAGE_JSON="$FAKE/package.json" WATCH_TS_BODY_DIR="$FAKE/bodies" \
     bash "$script" "$@" > "$FAKE/stdout" 2> "$FAKE/stderr"
   echo $? > "$FAKE/status"
 }
@@ -243,6 +275,131 @@ new_case
 run report 'v1; rm -rf /' "$root/body.md"
 check "bad report tag: fails" status_is 1
 check "bad report tag: no gh call" lacks calls "gh"
+
+# --- TypeScript: newer stable releases are listed, oldest first ------------
+new_case
+run detect-typescript
+check "ts new releases: green" status_is 0
+check "ts new releases: reads the registry" contains calls "npm view @anthropic-ai/claude-agent-sdk versions --json"
+check "ts new releases: lists 0.3.336 then 0.3.337" \
+  test "$(sed -n 's/^the TypeScript SDK released \([^;]*\);.*/\1/p' "$FAKE/stdout" | tr '\n' ' ')" = "0.3.336 0.3.337 "
+check "ts new releases: not the pin" lacks stdout "released 0.3.335"
+check "ts new releases: not an older version" lacks stdout "released 0.3.334"
+check "ts new releases: not a prerelease" lacks stdout "beta"
+check "ts new releases: does not say up to date" lacks stdout "up to date"
+check "ts new releases: one body per version" test "$(ls "$FAKE/bodies" | tr '\n' ' ')" = "0.3.336.md 0.3.337.md "
+check "ts new releases: output lists both in order" \
+  test "$(sed -n '/^\[/p' "$FAKE/output" | jq -r '[.[].version] | join(" ")')" = "0.3.336 0.3.337"
+check "ts new releases: output carries the bodies" \
+  test "$(sed -n '/^\[/p' "$FAKE/output" | jq -r '.[1].body')" = "$(cat "$FAKE/bodies/0.3.337.md")"
+check "ts body: names the version" contains bodies/0.3.336.md "The TypeScript SDK published [0.3.336]"
+check "ts body: names the pin from package.json" contains bodies/0.3.336.md "the differential harness pins 0.3.335"
+check "ts body: names the bundled CLI" contains bodies/0.3.336.md "It bundles CLI 2.1.336."
+check "ts body: quotes its changelog section" contains bodies/0.3.336.md "- Updated to parity with Claude Code v2.1.336"
+check "ts body: stops at the next section" lacks bodies/0.3.336.md "- Pinned change"
+check "ts body: not the newer section" lacks bodies/0.3.336.md "- Changed the default of an option"
+check "ts body: gives the move" contains bodies/0.3.336.md 'cargo xtask cli-sync 2.1.336'
+check "ts body: reads the changelog through gh api" \
+  contains calls "gh api -H Accept: application/vnd.github.raw repos/anthropics/claude-agent-sdk-typescript/contents/CHANGELOG.md"
+check "ts body: reads the changelog once" test "$(grep -c 'CHANGELOG.md' "$FAKE/calls")" = 1
+cp "$FAKE/bodies/0.3.336.md" "$root/ts-body.md"
+
+# --- TypeScript: a release without a changelog section ----------------------
+new_case
+printf '# Changelog\n\n## 0.3.335\n\n- Pinned change\n' > "$FAKE/ts-changelog"
+printf '["0.3.335","0.3.336"]\n' > "$FAKE/npm-versions"
+run detect-typescript
+check "ts missing section: green" status_is 0
+check "ts missing section: says so" \
+  contains bodies/0.3.336.md "CHANGELOG.md of anthropics/claude-agent-sdk-typescript has no section for 0.3.336."
+check "ts missing section: quotes nothing else" lacks bodies/0.3.336.md "- Pinned change"
+
+# --- TypeScript: the pin is the newest stable release ---------------------------
+new_case
+printf '["0.3.334","0.3.335","0.3.336-beta.2"]\n' > "$FAKE/npm-versions"
+run detect-typescript
+check "ts up to date: green" status_is 0
+check "ts up to date: says so" contains stdout "up to date: the newest TypeScript SDK release is the pinned 0.3.335"
+check "ts up to date: lists nothing" lacks stdout "released"
+check "ts up to date: empty output" contains output "typescript=[]"
+check "ts up to date: no changelog read" lacks calls "CHANGELOG.md"
+check "ts up to date: no body" test -z "$(ls "$FAKE/bodies")"
+
+new_case
+printf '["0.3.338-beta.1"]\n' > "$FAKE/npm-versions"
+run detect-typescript
+check "ts only prereleases: green" status_is 0
+check "ts only prereleases: says up to date" contains stdout "up to date"
+
+# --- TypeScript: an unreachable registry fails closed -------------------------
+new_case
+touch "$FAKE/npm-fails"
+run detect-typescript
+check "ts registry failure: fails" status_is 1
+check "ts registry failure: names the read" \
+  contains stderr "cannot read the versions of @anthropic-ai/claude-agent-sdk from the npm registry"
+check "ts registry failure: not up to date" lacks stdout "up to date"
+check "ts registry failure: lists nothing" lacks stdout "released"
+check "ts registry failure: no output" test ! -s "$FAKE/output"
+
+new_case
+printf 'not json\n' > "$FAKE/npm-versions"
+run detect-typescript
+check "ts unreadable listing: fails" status_is 1
+check "ts unreadable listing: names the read" contains stderr "from the npm registry"
+check "ts unreadable listing: no output" test ! -s "$FAKE/output"
+
+# --- TypeScript: an unreadable pin or changelog fails closed --------------------
+new_case
+rm "$FAKE/package.json"
+run detect-typescript
+check "ts missing package.json: fails" status_is 1
+check "ts missing package.json: names it" contains stderr "$FAKE/package.json is missing"
+check "ts missing package.json: no registry read" lacks calls "npm"
+
+new_case
+printf '{"dependencies":{"zod":"4.6.7"}}\n' > "$FAKE/package.json"
+run detect-typescript
+check "ts no pinned version: fails" status_is 1
+check "ts no pinned version: names it" contains stderr "names no @anthropic-ai/claude-agent-sdk version"
+check "ts no pinned version: not up to date" lacks stdout "up to date"
+
+new_case
+touch "$FAKE/changelog-fails"
+run detect-typescript
+check "ts changelog failure: fails" status_is 1
+check "ts changelog failure: names it" contains stderr "cannot read CHANGELOG.md of anthropics/claude-agent-sdk-typescript"
+check "ts changelog failure: no output" test ! -s "$FAKE/output"
+check "ts changelog failure: no body" test -z "$(ls "$FAKE/bodies")"
+
+# --- TypeScript: one issue per version ----------------------------------------
+new_case
+run report-typescript 0.3.336 "$root/ts-body.md"
+check "ts report: green" status_is 0
+check "ts report: searches every issue by title" \
+  contains calls 'gh issue list --repo owner/repo --state all --limit 100 --search "Port TypeScript release 0.3.336" in:title'
+check "ts report: opens one issue titled with the version" \
+  contains calls "gh issue create --repo owner/repo --title Port TypeScript release 0.3.336 --body-file $root/ts-body.md"
+check "ts report: one creation only" test "$(grep -c 'issue create' "$FAKE/calls")" = 1
+
+new_case
+echo 9 > "$FAKE/existing"
+run report-typescript 0.3.336 "$root/ts-body.md"
+check "ts existing issue: green" status_is 0
+check "ts existing issue: names it" contains stdout "issue #9 already tracks 0.3.336"
+check "ts existing issue: opens none" lacks calls "issue create"
+
+new_case
+run report-typescript 0.3.336 "$root/ts-body.md" --dry-run
+check "ts dry run: green" status_is 0
+check "ts dry run: prints the title" contains stdout 'would open the issue "Port TypeScript release 0.3.336" in owner/repo'
+check "ts dry run: prints the body" contains stdout "- Updated to parity with Claude Code v2.1.336"
+check "ts dry run: opens none" lacks calls "issue create"
+
+new_case
+run report-typescript '0.3.336; rm -rf /' "$root/ts-body.md"
+check "ts bad version: fails" status_is 1
+check "ts bad version: no gh call" lacks calls "gh"
 
 echo "upstream-watch.test.sh: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

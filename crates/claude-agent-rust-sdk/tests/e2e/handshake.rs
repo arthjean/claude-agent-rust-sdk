@@ -1,4 +1,4 @@
-//! Checks specific to this crate: the CLI accepts the `sdk-rs` entrypoint
+//! Checks specific to this crate: the CLI accepts the default `sdk-cli` entrypoint
 //! and the native JSON-RPC dispatcher that serves in-process tools.
 
 use claude_agent_rust_sdk::{
@@ -11,11 +11,11 @@ use serde::Deserialize;
 use crate::suite::{self, SHELL_MATCHER, SHELL_TOOLS};
 
 const ENTRYPOINT_VARIABLE: &str = "CLAUDE_CODE_ENTRYPOINT";
-const ENTRYPOINT: &str = "sdk-rs";
+const ENTRYPOINT: &str = "sdk-cli";
 
 #[tokio::test]
 #[ignore = "runs the real CLI; run with `cargo xtask e2e`"]
-async fn the_handshake_and_one_turn_succeed_with_the_sdk_rs_entrypoint() {
+async fn the_handshake_and_one_turn_succeed_with_the_default_entrypoint() {
     let outputs = suite::log::<String>();
     let seen = outputs.clone();
     let options = suite::options()

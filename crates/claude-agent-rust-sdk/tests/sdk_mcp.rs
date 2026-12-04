@@ -1584,7 +1584,7 @@ async fn max_mcp_output_tokens_is_not_given_a_default_when_the_options_do_not_se
         "steps": [{"exit": 0}],
     }));
     let reported = child_environment(ClaudeAgentOptions::builder(), &fake).await;
-    assert_eq!(reported["CLAUDE_CODE_ENTRYPOINT"], "sdk-rs");
+    assert_eq!(reported["CLAUDE_CODE_ENTRYPOINT"], "sdk-cli");
     assert_eq!(
         reported[MAX_MCP_OUTPUT_TOKENS],
         inherited(MAX_MCP_OUTPUT_TOKENS)

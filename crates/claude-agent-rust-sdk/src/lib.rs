@@ -129,9 +129,17 @@
 //! The crate does not bundle the CLI: it runs the `claude` executable
 //! already installed on the machine (see [`cli::find_cli`]), with the
 //! credentials of the person running the program. It is tested against CLI
-//! 2.1.332 ([`CLI_VERSION`]), warns when the installed CLI reports another
+//! 2.1.335 ([`CLI_VERSION`]), warns when the installed CLI reports another
 //! version, and warns that it may not work when it is older than
 //! 2.0.0 ([`MINIMUM_CLI_VERSION`]).
+//!
+//! The crate labels each session `CLAUDE_CODE_ENTRYPOINT=sdk-cli`, the label
+//! the CLI gives itself when it runs under an SDK that sets none, where the
+//! Python SDK sends `sdk-py`: with it the CLI treats the session as an SDK
+//! session, with the agents, client platform and settings a Python session
+//! gets. The CLI does not know `sdk-rs` yet; to send it, set
+//! `.env_var("CLAUDE_CODE_ENTRYPOINT", "sdk-rs")` on the options
+//! ([`ClaudeAgentOptionsBuilder::env_var`]).
 //!
 //! # Example
 //!
@@ -349,7 +357,7 @@ struct ReadmeExamples;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Version of the CLI this release is developed and tested against.
-pub const CLI_VERSION: &str = "2.1.332";
+pub const CLI_VERSION: &str = "2.1.335";
 
 /// Oldest CLI version the SDK supports. An older CLI still runs, with a
 /// logged warning.

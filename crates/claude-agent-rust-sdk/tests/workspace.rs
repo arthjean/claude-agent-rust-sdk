@@ -148,9 +148,9 @@ fn the_former_name_check_reports_each_spelling_and_spares_dated_records() {
 }
 
 #[test]
-fn the_entrypoint_label_and_the_run_time_names_follow_the_crate_name() {
+fn the_entrypoint_label_is_the_cli_s_own_and_the_run_time_names_follow_the_crate_name() {
     let environment = read("crates/claude-agent-rust-sdk/src/transport/environment.rs");
-    assert!(environment.contains("const ENTRYPOINT: &str = \"sdk-rs\";"));
+    assert!(environment.contains("const ENTRYPOINT: &str = \"sdk-cli\";"));
     let cli = read("crates/claude-agent-rust-sdk/src/cli.rs");
     assert!(cli.contains("const MANAGED_DIR_NAME: &str = \"claude-agent-rust-sdk\";"));
     let process = read("crates/claude-agent-rust-sdk/src/process/mod.rs");
@@ -1269,6 +1269,10 @@ fn the_upstream_watch_runs_daily_and_only_its_issue_job_can_write() {
         detect.contains("run: bash .github/scripts/upstream-watch.sh detect"),
         "{detect}"
     );
+    assert!(
+        detect.contains("run: bash .github/scripts/upstream-watch.sh detect-typescript"),
+        "{detect}"
+    );
     assert!(!detect.contains("permissions:"), "{detect}");
 
     let report = ci_job(&workflow, "report");
@@ -1279,6 +1283,10 @@ fn the_upstream_watch_runs_daily_and_only_its_issue_job_can_write() {
     );
     assert!(
         report.contains("bash .github/scripts/upstream-watch.sh report"),
+        "{report}"
+    );
+    assert!(
+        report.contains("bash .github/scripts/upstream-watch.sh report-typescript"),
         "{report}"
     );
     assert!(!report.contains("cargo"), "{report}");
@@ -1296,6 +1304,10 @@ fn the_upstream_watch_runs_daily_and_only_its_issue_job_can_write() {
     assert!(
         script.contains("Verdict: `%s`"),
         "the issue carries the verdict"
+    );
+    assert!(
+        script.contains("Port TypeScript release"),
+        "the TypeScript issue is titled after its release"
     );
     for file in ["README.md", "AGENTS.md"] {
         let text = read(file);
@@ -1675,6 +1687,7 @@ fn releasing_omissions(releasing: &str, workflow: &str) -> Vec<String> {
         "cargo xtask release prepare",
         "cargo xtask release tag",
         "cargo xtask upstream-sync",
+        "cargo xtask cli-sync",
     ] {
         if !releasing.contains(&format!("`{command}")) {
             missing.push(format!("the command `{command}`"));
@@ -1697,7 +1710,8 @@ fn releasing_and_security_guides_cover_every_job_command_and_setting() {
         [
             "the job `publish` of release.yml",
             "the command `cargo xtask release tag`",
-            "the command `cargo xtask upstream-sync`"
+            "the command `cargo xtask upstream-sync`",
+            "the command `cargo xtask cli-sync`"
         ]
     );
     let compacted = compact(&releasing);
@@ -1754,6 +1768,7 @@ fn releasing_and_security_guides_cover_every_job_command_and_setting() {
         "cargo xtask release prepare",
         "cargo xtask release tag",
         "cargo xtask upstream-sync",
+        "cargo xtask cli-sync",
         "`RELEASING.md`",
         "A pushed `v*` tag starts `release.yml`",
     ] {
@@ -1764,6 +1779,7 @@ fn releasing_and_security_guides_cover_every_job_command_and_setting() {
         "release prepare",
         "release tag",
         "upstream-sync",
+        "cli-sync",
         "changelog-section",
     ] {
         assert!(usage.contains(&format!("\n  {command} ")), "{command}");
@@ -1940,9 +1956,14 @@ fn the_pinned_cli_runs_without_the_api_on_every_push_and_never_with_a_secret() {
     let job = ci_job(&workflow, "offline-cli");
     assert!(job.contains("runs-on: ubuntu-latest"));
     let reference = reference_cli();
+    assert_eq!(
+        reference,
+        claude_agent_rust_sdk::CLI_VERSION,
+        "the TypeScript reference bundles the tested CLI; move both with `cargo xtask cli-sync`"
+    );
     assert!(
         job.contains(&format!("CLAUDE_CODE_VERSION: {reference}")),
-        "the offline-cli job installs the reference CLI {reference}: {job}"
+        "the offline-cli job installs the tested CLI {reference}: {job}"
     );
     let skips = offline_skip_problems(&raw_ci_job(&workflow, "offline-cli"));
     assert!(skips.is_empty(), "{skips:?}");
@@ -1983,7 +2004,7 @@ fn upstream_sdk_is_a_submodule_pinned_to_the_reference_commit() {
 #[test]
 fn version_constants_match_the_manifest_and_the_upstream_pin() {
     assert_eq!(claude_agent_rust_sdk::VERSION, env!("CARGO_PKG_VERSION"));
-    assert_eq!(claude_agent_rust_sdk::CLI_VERSION, "2.1.332");
+    assert_eq!(claude_agent_rust_sdk::CLI_VERSION, "2.1.335");
     assert_eq!(claude_agent_rust_sdk::UPSTREAM_SDK_VERSION, "0.2.189");
 }
 

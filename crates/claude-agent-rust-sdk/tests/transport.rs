@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use claude_agent_rust_sdk::ErrorKind;
 use claude_agent_rust_sdk::{
-    BoxError, ClaudeAgentOptionsBuilder, ClaudeSdkClient, Error, MessageStream, PermissionMode,
-    PermissionResult, SharedTransport, StderrCallback, SubprocessTransport, ToolPermissionContext,
-    Transport, query,
+    BoxError, ClaudeAgentOptionsBuilder, ClaudeSdkClient, Error, Message, MessageStream,
+    PermissionMode, PermissionResult, SharedTransport, StderrCallback, SubprocessTransport,
+    ToolPermissionContext, Transport, query,
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -245,7 +245,7 @@ async fn the_child_environment_is_built_in_the_documented_order() {
     let reported = next_message(&mut stream).await["fake_env"].clone();
     transport.close().await.unwrap();
 
-    assert_eq!(reported["CLAUDE_CODE_ENTRYPOINT"], "sdk-rs");
+    assert_eq!(reported["CLAUDE_CODE_ENTRYPOINT"], "sdk-cli");
     assert_eq!(
         reported["CLAUDE_AGENT_SDK_VERSION"],
         claude_agent_rust_sdk::VERSION
@@ -307,10 +307,136 @@ async fn the_caller_can_override_the_entrypoint_and_the_session_state_request() 
     );
 }
 
-/// The workaround `docs/migration.md` gives for the auto-compact window that
-/// CLI 2.1.334 grants `sdk-py` but not `sdk-rs`.
+/// The fake CLI that reports `CLAUDE_CODE_ENTRYPOINT` in its init frame and
+/// serves one turn.
+fn entrypoint_reporter() -> Fake {
+    Fake::new(json!({
+        "report_env": ["CLAUDE_CODE_ENTRYPOINT"],
+        "auto_reply": true,
+        "steps": [
+            {"expect": {"type": "user"}},
+            {"emit": {"type": "result", "subtype": "success", "duration_ms": 1, "duration_api_ms": 1,
+                      "is_error": false, "num_turns": 1, "session_id": "s", "result": "ok"}},
+        ],
+    }))
+}
+
+/// The `CLAUDE_CODE_ENTRYPOINT` the CLI receives from a `query()` with these
+/// options, as the fake CLI reports it in its init frame.
+async fn entrypoint_seen_by_query(options: ClaudeAgentOptionsBuilder) -> Value {
+    let mut messages = query("Hello", options.build().unwrap());
+    let mut reported = None;
+    while let Some(message) = messages.next().await {
+        if let Message::System(system) = message.unwrap()
+            && system.subtype() == "init"
+        {
+            reported = Some(system.data()["fake_env"]["CLAUDE_CODE_ENTRYPOINT"].clone());
+        }
+    }
+    reported.expect("the fake CLI sent no init frame")
+}
+
+/// Serializes the tests that change the environment this process passes on.
+static AMBIENT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// With default options, `query()` labels the session `sdk-cli`, the label
+/// CLI 2.1.335 gives itself under an SDK that sets none, and the one that
+/// gets the agents, client platform and SDK switches `sdk-py` gets
+/// (`docs/validation/entrypoint-labels-2.1.335.md`).
 #[tokio::test]
-async fn the_auto_compact_window_set_by_the_caller_reaches_the_cli_next_to_the_sdk_rs_entrypoint() {
+async fn query_labels_the_session_sdk_cli_by_default() {
+    let _ambient = AMBIENT.lock().await;
+    let fake = entrypoint_reporter();
+    assert_eq!(entrypoint_seen_by_query(fake.options()).await, "sdk-cli");
+}
+
+#[tokio::test]
+async fn connect_labels_the_session_sdk_cli_by_default() {
+    let _ambient = AMBIENT.lock().await;
+    let fake = entrypoint_reporter();
+    let client = ClaudeSdkClient::new(fake.build());
+    client.connect().await.unwrap();
+    let mut messages = client.receive_messages();
+    let mut reported = None;
+    while let Some(message) = messages.next().await {
+        if let Message::System(system) = message.unwrap()
+            && system.subtype() == "init"
+        {
+            reported = Some(system.data()["fake_env"]["CLAUDE_CODE_ENTRYPOINT"].clone());
+            break;
+        }
+    }
+    drop(messages);
+    client.disconnect().await.unwrap();
+    assert_eq!(
+        reported.expect("the fake CLI sent no init frame"),
+        "sdk-cli"
+    );
+}
+
+/// Sets a variable of this process and puts back its previous value when
+/// dropped, even when the test panics, so a label inherited from the shell
+/// that runs the tests (Claude Code exports `cli`) survives the test.
+struct InheritedVariable {
+    name: &'static str,
+    previous: Option<std::ffi::OsString>,
+}
+
+impl InheritedVariable {
+    fn set(name: &'static str, value: &str) -> Self {
+        let previous = std::env::var_os(name);
+        unsafe { std::env::set_var(name, value) };
+        Self { name, previous }
+    }
+}
+
+impl Drop for InheritedVariable {
+    fn drop(&mut self) {
+        match &self.previous {
+            Some(previous) => unsafe { std::env::set_var(self.name, previous) },
+            None => unsafe { std::env::remove_var(self.name) },
+        }
+    }
+}
+
+/// An inherited label, such as the `cli` of a program started from a Claude
+/// Code tool, is overridden, as Python overrides it.
+#[tokio::test]
+async fn an_inherited_entrypoint_is_replaced_by_sdk_cli() {
+    let _ambient = AMBIENT.lock().await;
+    let _inherited = InheritedVariable::set("CLAUDE_CODE_ENTRYPOINT", "cli");
+    let fake = entrypoint_reporter();
+    assert_eq!(entrypoint_seen_by_query(fake.options()).await, "sdk-cli");
+}
+
+/// `sdk-rs` is one `env` value away, for the day the CLI knows it.
+#[tokio::test]
+async fn the_sdk_rs_label_is_sent_through_the_env_option() {
+    let _ambient = AMBIENT.lock().await;
+    let fake = entrypoint_reporter();
+    let options = fake.options().env_var("CLAUDE_CODE_ENTRYPOINT", "sdk-rs");
+    assert_eq!(entrypoint_seen_by_query(options).await, "sdk-rs");
+}
+
+/// An empty value in `env` reaches the CLI as given, as Python passes
+/// `options.env` unchanged.
+#[tokio::test]
+async fn an_empty_entrypoint_in_env_reaches_the_cli_as_given() {
+    let _ambient = AMBIENT.lock().await;
+    let fake = entrypoint_reporter();
+    let options = fake.options().env_var("CLAUDE_CODE_ENTRYPOINT", "");
+    assert_eq!(entrypoint_seen_by_query(options).await, "");
+}
+
+/// The window a caller sets reaches the CLI next to the default label. CLI
+/// 2.1.335 grants `sdk-cli` its 400,000-token auto-compact default, as it
+/// grants `sdk-py`, and the four labels measured offline report the same
+/// `autoCompactThreshold`, since the default needs per-model settings only
+/// the server sends; a caller's `CLAUDE_CODE_AUTO_COMPACT_WINDOW` sets the
+/// window whatever the label (`docs/validation/entrypoint-labels-2.1.335.md`).
+#[tokio::test]
+async fn the_auto_compact_window_set_by_the_caller_reaches_the_cli_next_to_the_default_entrypoint()
+{
     let names = ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CODE_ENTRYPOINT"];
     let fake = Fake::new(json!({"report_env": names, "steps": [{"exit": 0}]}));
     let options = fake
@@ -325,7 +451,7 @@ async fn the_auto_compact_window_set_by_the_caller_reaches_the_cli_next_to_the_s
     transport.close().await.unwrap();
 
     assert_eq!(reported["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "400000");
-    assert_eq!(reported["CLAUDE_CODE_ENTRYPOINT"], "sdk-rs");
+    assert_eq!(reported["CLAUDE_CODE_ENTRYPOINT"], "sdk-cli");
 }
 
 #[tokio::test]

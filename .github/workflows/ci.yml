@@ -389,9 +389,9 @@ jobs:
       - name: Verify the lockfile
         run: gh actions-lock --verify
 
-  # Runs the reference CLI: the one the pinned TypeScript SDK bundles
-  # (parity/drivers/package.json, TS_SDK_VERSION 0.3.N bundles 2.1.N),
-  # which can differ from CLI_VERSION, the CLI the Python pin bundles.
+  # Runs the tested CLI, CLI_VERSION, which is also the one the pinned
+  # TypeScript SDK bundles (TS_SDK_VERSION 0.3.N bundles 2.1.N);
+  # `cargo xtask cli-sync` moves both.
   offline-cli:
     name: Real CLI without the API
     runs-on: ubuntu-latest
@@ -427,14 +427,9 @@ jobs:
 
       # No credentials: the CLI runs with a placeholder key and an API base
       # URL on a closed local port, so no request reaches the API.
-      # Skipped: TR68 (gap, story US-110), a CLI version other than the
-      # tested one. The reference CLI reports 2.1.335 while CLI_VERSION is
-      # still 2.1.332; US-098 moves the pin to the reference CLI and removes
-      # this skip.
       - name: Handshake, options, and init data against the pinned CLI
         run: >-
           cargo test -p claude-agent-rust-sdk --all-features --test offline_cli -- --ignored
-          --skip the_pinned_cli_answers_the_handshake_and_reports_its_version
 
       - name: Project directory names against the pinned CLI
         run: >-

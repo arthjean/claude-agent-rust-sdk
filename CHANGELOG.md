@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- Sessions now reach the CLI with `CLAUDE_CODE_ENTRYPOINT=sdk-cli`, the label the CLI gives itself when it runs under an SDK that sets none, instead of `sdk-rs`, which the CLI does not know and treats as no SDK. With `sdk-cli`, CLI 2.1.335 gives a Rust session the agents, client platform, per-model client settings and auto-compact default a Python (`sdk-py`) session gets (`docs/validation/entrypoint-labels-2.1.335.md`). To keep sending `sdk-rs`, set `.env_var("CLAUDE_CODE_ENTRYPOINT", "sdk-rs")`.
+- Upstream moved to CLI 2.1.335, the CLI the TypeScript SDK 0.3.335 bundles.
+
 ## 0.3.1 - 2026-12-03
 
 Upstream: Python SDK 0.2.188 to 0.2.189, CLI 2.1.332

@@ -6,7 +6,16 @@ use crate::cli::Platform;
 use crate::types::ClaudeAgentOptions;
 
 pub(crate) const ENTRYPOINT_VARIABLE: &str = "CLAUDE_CODE_ENTRYPOINT";
-pub(crate) const ENTRYPOINT: &str = "sdk-rs";
+/// The entrypoint label the CLI receives unless `env` sets one: `sdk-cli`,
+/// the label CLI 2.1.335 gives itself when it runs under an SDK that sets
+/// none. It is in every allow-list the SDK labels share (the SDK-session
+/// test, the `claude_code_sdk` client platform, the per-model client
+/// settings, the auto-compact default), so a session gets the agents and
+/// settings a Python session (`sdk-py`) gets, without claiming another
+/// SDK's label (`docs/validation/entrypoint-labels-2.1.335.md`). The CLI
+/// does not know `sdk-rs`; a caller sends it with
+/// `env_var("CLAUDE_CODE_ENTRYPOINT", "sdk-rs")`.
+pub(crate) const ENTRYPOINT: &str = "sdk-cli";
 pub(crate) const SDK_VERSION_VARIABLE: &str = "CLAUDE_AGENT_SDK_VERSION";
 pub(crate) const EXPLICIT_CLIENT_APP_VARIABLE: &str = "CLAUDE_AGENT_SDK_CLIENT_APP";
 pub(crate) const DERIVED_CLIENT_APP_VARIABLE: &str = "CLAUDE_AGENT_SDK_DERIVED_CLIENT_APP";
@@ -364,7 +373,7 @@ mod tests {
         assert_eq!(get(&entries, "MY_TEST_VAR"), Some("from-options"));
         assert_eq!(get(&entries, "SHARED"), Some("from-options"));
         assert_eq!(get(&entries, "CLAUDECODE"), None);
-        assert_eq!(get(&entries, ENTRYPOINT_VARIABLE), Some("sdk-rs"));
+        assert_eq!(get(&entries, ENTRYPOINT_VARIABLE), Some("sdk-cli"));
         assert_eq!(get(&entries, SDK_VERSION_VARIABLE), Some(crate::VERSION));
         assert_eq!(get(&entries, DERIVED_CLIENT_APP_VARIABLE), None);
         assert_eq!(get(&entries, EXPLICIT_CLIENT_APP_VARIABLE), None);

@@ -458,12 +458,12 @@ class = "W"
 behavior = "Value of `CLAUDE_CODE_ENTRYPOINT`."
 python = "`sdk-py`"
 typescript = "`sdk-ts`"
-rust = "`sdk-rs`"
+rust = "`sdk-cli`; `sdk-rs` through the `env` option"
 rule = "R1"
 target = "`sdk-cli`, the label the CLI gives itself under an SDK that sets none (the PRD's Technical Decision 5; the audit target said `sdk-py`)"
-status = "gap"
+status = "aligned"
 themes = ["D02"]
-story = "US-101"
+evidence = "crates/claude-agent-rust-sdk/tests/transport.rs::query_labels_the_session_sdk_cli_by_default"
 
 [behaviors.TR33]
 area = "transport"

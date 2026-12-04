@@ -76,15 +76,20 @@ CLI fails the connection with an error that names the opt-out.
 sends. In-process servers stay on `--mcp-config` either way, and a JSON string
 or a file path (`McpServers::Json`, `McpServers::Path`) is passed as is.
 
-The crate names itself to the CLI with `CLAUDE_CODE_ENTRYPOINT=sdk-rs`, where
-Python sends `sdk-py`. The CLI does not know `sdk-rs` yet, so a Rust session
-misses two things a Python session gets: from CLI 2.1.331, the per-model client
-settings, and from CLI 2.1.334, the auto-compact window of about 400,000
-tokens. To get the same window, set it yourself, with
-`.env_var("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400000")` or the
-`autoCompactWindow` setting. The per-model client settings have no workaround.
-[`validation/entrypoint-switches-2.1.334.md`](validation/entrypoint-switches-2.1.334.md)
-records both.
+The crate labels its sessions `CLAUDE_CODE_ENTRYPOINT=sdk-cli`, where Python
+sends `sdk-py`. `sdk-cli` is the label the CLI gives itself when it runs under
+an SDK that sets none, so a Rust session claims no other SDK's label. On CLI
+2.1.335 it gets what a Python session gets on the CLI's SDK switches: the
+agents (no `claude-code-guide`), the `claude_code_sdk` client platform, the
+per-model client settings and the auto-compact window of about 400,000 tokens.
+It misses the three switches the CLI reserves for `sdk-py` and `sdk-ts`: some
+request attributes, the source of the model choice (`sdk_option`) and the
+publish context (`sdk`), and telemetry counts the session as `sdk-cli`.
+To send `sdk-rs` instead, set `.env_var("CLAUDE_CODE_ENTRYPOINT", "sdk-rs")`;
+the CLI does not know that label yet and treats the session as no SDK, so it
+gets none of these switches.
+[`validation/entrypoint-labels-2.1.335.md`](validation/entrypoint-labels-2.1.335.md)
+records each label.
 
 ## Messages and content blocks
 

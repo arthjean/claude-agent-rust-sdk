@@ -26,10 +26,10 @@
 case = "*"
 location = "env CLAUDE_CODE_ENTRYPOINT"
 python = '"sdk-py"'
-rust = '"sdk-rs"'
+rust = '"sdk-cli"'
 typescript = '"sdk-ts"'
-category = "deliberate"
-reason = "Each SDK names itself to the CLI (subprocess_cli.py:767 sets sdk-py), and sending sdk-py would report Rust sessions as Python ones. CLI 2.1.334 does not know sdk-rs: it treats the session as no SDK, so the model sees the extra claude-code-guide agent, API requests carry the client platform of the interactive CLI, and telemetry counts another client (docs/validation/entrypoint-label.md, measured on 2.1.329). Two later switches also leave sdk-rs out while including sdk-py: the per-model client settings (from 2.1.331) and the 400,000-token auto-compact default (from 2.1.334); a caller gets that window back with CLAUDE_CODE_AUTO_COMPACT_WINDOW or the autoCompactWindow setting (docs/validation/entrypoint-switches-2.1.334.md). Only the CLI can close this; until then every Rust session differs from a Python one there."
+category = "rust-follows-cli"
+reason = "Rule R1: the CLI decides what a label gets, and Rust sends sdk-cli, the label CLI 2.1.335 gives itself when it runs under an SDK that sets none, so it claims no other SDK's label. sdk-cli shares with sdk-py the SDK-session test, the claude_code_sdk client platform, the per-model client settings and the 400,000-token auto-compact default, and the init agents of an offline run match sdk-py's (docs/validation/entrypoint-labels-2.1.335.md). It misses the three switches the CLI reserves for sdk-ts and sdk-py: the request attributes, the source of the model choice (sdk_option) and the publish context (sdk); telemetry counts the session as sdk-cli. The CLI does not know sdk-rs, which a caller still sends with env_var(\"CLAUDE_CODE_ENTRYPOINT\", \"sdk-rs\")."
 
 [wire.sdk-version]
 case = "*"
@@ -990,7 +990,7 @@ test = "crates/claude-agent-rust-sdk/tests/sessions.rs::a_parallel_subagent_turn
 case = "inherited-environment"
 location = "env CLAUDE_CODE_ENTRYPOINT"
 python = '"sdk-py"'
-rust = '"sdk-rs"'
+rust = '"sdk-cli"'
 typescript = '"outer-app"'
 category = "deliberate"
 reason = "The label difference of entrypoint-label, where the program inherits a CLAUDE_CODE_ENTRYPOINT: TypeScript sets sdk-ts only when the variable is unset, so the inherited value reaches the CLI; Python and Rust overwrite it with their own label. Row TR33 (R3d) keeps Python's overwrite."

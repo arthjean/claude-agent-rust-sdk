@@ -15,7 +15,7 @@ use crate::suite::{
 };
 
 const REAL_CLI_TEST: &str =
-    "handshake::the_handshake_and_one_turn_succeed_with_the_sdk_rs_entrypoint";
+    "handshake::the_handshake_and_one_turn_succeed_with_the_default_entrypoint";
 
 #[test]
 fn missing_credentials_are_reported_by_naming_the_variable() {

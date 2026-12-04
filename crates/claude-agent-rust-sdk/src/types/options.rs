@@ -648,6 +648,21 @@ impl ClaudeAgentOptionsBuilder {
     }
 
     /// Adds one environment variable of the CLI process.
+    ///
+    /// A variable set here outranks the inherited environment and the
+    /// values the crate sets, as `options.env` does in the Python SDK. The
+    /// crate labels a session `CLAUDE_CODE_ENTRYPOINT=sdk-cli`, the label
+    /// the CLI gives itself under an SDK that sets none; to send `sdk-rs`
+    /// instead, which the CLI does not know yet and treats as no SDK, set it
+    /// here:
+    ///
+    /// ```
+    /// # use claude_agent_rust_sdk::ClaudeAgentOptions;
+    /// let options = ClaudeAgentOptions::builder()
+    ///     .env_var("CLAUDE_CODE_ENTRYPOINT", "sdk-rs")
+    ///     .build()?;
+    /// # Ok::<(), claude_agent_rust_sdk::Error>(())
+    /// ```
     pub fn env_var(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.options.env.insert(key.into(), value.into());
         self

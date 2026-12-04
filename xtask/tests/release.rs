@@ -1,5 +1,5 @@
-//! `release prepare`, `release tag`, `changelog-section`, and
-//! `upstream-sync`, run as the `xtask` binary against a temporary
+//! `release prepare`, `release tag`, `changelog-section`, `upstream-sync`,
+//! and `cli-sync`, run as the `xtask` binary against a temporary
 //! workspace: a git repository on `main` with the files the commands
 //! rewrite, a two-crate cargo workspace, and a real submodule pointing at
 //! a local stand-in for the upstream repository.
@@ -15,23 +15,13 @@ use std::process::{Command, Output};
 
 const SUBMODULE: &str = "upstream/claude-agent-sdk-python";
 const PIN_SDK: &str = "0.2.182";
+/// The CLI the pinned upstream package bundles.
 const PIN_CLI: &str = "2.1.325";
+/// The CLI the fixture workspace is tested against, newer than every CLI
+/// the stand-in upstream bundles, and the TypeScript SDK that bundles it.
+const TESTED_CLI: &str = "2.1.330";
+const TESTED_TS: &str = "0.3.330";
 
-/// The reference CLI the `offline-cli` job runs: TypeScript SDK `0.3.N`
-/// of `parity/drivers/package.json` bundles CLI `2.1.N`.
-fn reference_cli() -> String {
-    let manifest: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../parity/drivers/package.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let sdk = manifest["dependencies"]["@anthropic-ai/claude-agent-sdk"]
-        .as_str()
-        .unwrap();
-    format!("2.1.{}", sdk.strip_prefix("0.3.").unwrap())
-}
 /// Variables that would override the git settings of the fixture.
 const GIT_OVERRIDES: [&str; 6] = [
     "GIT_AUTHOR_NAME",
@@ -57,6 +47,11 @@ struct Fixture {
     root: PathBuf,
     origin: PathBuf,
     config: PathBuf,
+    /// The directory of the stand-in `npm`: `view.txt` is its answer to
+    /// `npm view` (absent: the version is not on the registry), `lock.json`
+    /// the lockfile `npm install` writes (absent: the install fails), and
+    /// `log.txt` its calls.
+    npm: PathBuf,
     /// The directory of the stand-in `cargo-semver-checks`: what it
     /// answers, and the log of how it was run.
     semver: PathBuf,
@@ -119,6 +114,22 @@ fn pyproject(version: &str) -> String {
     )
 }
 
+/// The drivers' manifest, pinning the TypeScript SDK `ts`.
+fn drivers_manifest(ts: &str) -> String {
+    format!(
+        "{{\n  \"private\": true,\n  \"dependencies\": {{\n    \"@anthropic-ai/claude-agent-sdk\": \"{ts}\",\n    \"zod\": \"4.6.7\"\n  }}\n}}\n"
+    )
+}
+
+/// A lockfile for the TypeScript SDK `ts`, as `npm install
+/// --package-lock-only` writes one: a `resolved` URL and an `integrity`
+/// hash for each package.
+fn drivers_lock(ts: &str) -> String {
+    format!(
+        "{{\n  \"lockfileVersion\": 3,\n  \"packages\": {{\n    \"node_modules/@anthropic-ai/claude-agent-sdk\": {{\n      \"version\": \"{ts}\",\n      \"resolved\": \"https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-{ts}.tgz\",\n      \"integrity\": \"sha512-{ts}\",\n      \"engines\": {{ \"node\": \">=18.14.0\" }},\n      \"peerDependencies\": {{ \"zod\": \"^4.0.0\" }}\n    }},\n    \"node_modules/zod\": {{\n      \"version\": \"4.6.7\",\n      \"resolved\": \"https://registry.npmjs.org/zod/-/zod-4.6.7.tgz\",\n      \"integrity\": \"sha512-zod\"\n    }}\n  }}\n}}\n"
+    )
+}
+
 fn cli_module(cli: &str) -> String {
     format!("\"\"\"Bundled Claude Code CLI version.\"\"\"\n\n__cli_version__ = \"{cli}\"\n")
 }
@@ -134,14 +145,17 @@ impl Fixture {
         let origin = directory.path().join("origin");
         let root = directory.path().join("workspace");
         let semver = directory.path().join("semver");
+        let npm = directory.path().join("npm");
         let fixture = Self {
             _directory: directory,
             root,
             origin,
             config,
+            npm,
             semver,
         };
         fixture.build_semver_stand_in();
+        fixture.build_npm_stand_in();
         fixture.build_origin();
         fixture.build_workspace();
         fixture
@@ -190,6 +204,72 @@ impl Fixture {
                 .unwrap();
             }
         }
+    }
+
+    /// An `npm` that logs its arguments, answers `npm view` with
+    /// `view.txt`, and makes `npm install` copy `lock.json` into the
+    /// directory it runs in.
+    fn build_npm_stand_in(&self) {
+        let directory = &self.npm;
+        std::fs::create_dir_all(directory).unwrap();
+        let path = |file: &str| directory.join(file).display().to_string();
+        if cfg!(windows) {
+            write(
+                &self.npm_tool(),
+                &format!(
+                    "@echo off\r\necho %*>>\"{log}\"\r\nif \"%1\"==\"view\" goto view\r\nif \"%1\"==\"install\" goto install\r\nexit /b 2\r\n:view\r\nif not exist \"{view}\" goto missing\r\ntype \"{view}\"\r\nexit /b 0\r\n:missing\r\necho npm error 404 No match found>&2\r\nexit /b 1\r\n:install\r\nif not exist \"{lock}\" exit /b 1\r\ncopy /y \"{lock}\" package-lock.json >nul\r\nexit /b 0\r\n",
+                    log = path("log.txt"),
+                    view = path("view.txt"),
+                    lock = path("lock.json"),
+                ),
+            );
+        } else {
+            write(
+                &self.npm_tool(),
+                &format!(
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}'\ncase \"$1\" in\n  view)\n    if [ -f '{view}' ]; then cat '{view}'; exit 0; fi\n    echo 'npm error 404 No match found' >&2; exit 1 ;;\n  install)\n    [ -f '{lock}' ] || exit 1\n    cp '{lock}' package-lock.json ;;\n  *) exit 2 ;;\nesac\n",
+                    log = path("log.txt"),
+                    view = path("view.txt"),
+                    lock = path("lock.json"),
+                ),
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(self.npm_tool(), std::fs::Permissions::from_mode(0o755))
+                    .unwrap();
+            }
+        }
+    }
+
+    fn npm_tool(&self) -> PathBuf {
+        self.npm.join(if cfg!(windows) { "npm.cmd" } else { "npm" })
+    }
+
+    /// Makes the registry give `cli` as the `claudeCodeVersion` of the
+    /// version asked, or know no such version, and `npm install` write the
+    /// lockfile of `ts`, or fail.
+    fn npm_registry(&self, cli: Option<&str>, ts: Option<&str>) {
+        let view = self.npm.join("view.txt");
+        let lock = self.npm.join("lock.json");
+        let _ = std::fs::remove_file(&view);
+        let _ = std::fs::remove_file(&lock);
+        if let Some(cli) = cli {
+            write(&view, &format!("{cli}\n"));
+        }
+        if let Some(ts) = ts {
+            write(&lock, &drivers_lock(ts));
+        }
+    }
+
+    /// How the stand-in npm was run, then forgets it.
+    fn npm_log(&self) -> String {
+        let log = self.npm.join("log.txt");
+        let text = std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        let _ = std::fs::remove_file(&log);
+        text
     }
 
     fn semver_tool(&self) -> PathBuf {
@@ -315,7 +395,7 @@ impl Fixture {
         );
         file(
             "crates/claude-agent-rust-sdk/src/lib.rs",
-            &library(PIN_SDK, PIN_CLI),
+            &library(PIN_SDK, TESTED_CLI),
         );
         file(
             "crates/claude-agent-rust-sdk-macros/Cargo.toml",
@@ -332,7 +412,7 @@ impl Fixture {
         file(
             "README.md",
             &format!(
-                "# SDK\n\nIt is a port of the Claude Agent SDK, version {PIN_SDK}.\nTested\n  against {PIN_CLI} and logs a warning on another one.\n\n```toml\n[dependencies]\nclaude-agent-rust-sdk = \"0.1\"\n```\n"
+                "# SDK\n\nIt is a port of the Claude Agent SDK, version {PIN_SDK}.\nTested\n  against {TESTED_CLI} and logs a warning on another one.\n\n```toml\n[dependencies]\nclaude-agent-rust-sdk = \"0.1\"\n```\n"
             ),
         );
         file(
@@ -389,33 +469,37 @@ impl Fixture {
         }
         file(
             ".github/workflows/e2e.yml",
-            &format!("env:\n  CLAUDE_CODE_VERSION: {PIN_CLI}\n"),
+            &format!("env:\n  CLAUDE_CODE_VERSION: {TESTED_CLI}\n"),
         );
         file(
             ".github/workflows/ci.yml",
-            &format!(
-                "  offline-cli:\n    env:\n      CLAUDE_CODE_VERSION: {}\n",
-                reference_cli()
-            ),
+            &format!("  offline-cli:\n    env:\n      CLAUDE_CODE_VERSION: {TESTED_CLI}\n"),
         );
         file(
             "crates/claude-agent-rust-sdk/tests/workspace.rs",
             &format!(
-                "const UPSTREAM_COMMIT: &str = \"{commit}\";\nassert_eq!(CLI_VERSION, \"{PIN_CLI}\");\nassert_eq!(UPSTREAM_SDK_VERSION, \"{PIN_SDK}\");\n"
+                "const UPSTREAM_COMMIT: &str = \"{commit}\";\nassert_eq!(CLI_VERSION, \"{TESTED_CLI}\");\nassert_eq!(UPSTREAM_SDK_VERSION, \"{PIN_SDK}\");\n"
             ),
         );
         file(
             "crates/fake-claude/src/scenario.rs",
             &format!(
-                "//!   \"claude_code_version\": \"{PIN_CLI}\",\nconst DEFAULT_VERSION: &str = \"{PIN_CLI}\";\nassert_eq!(v, Some(\"{PIN_CLI}\"));\n"
+                "//!   \"claude_code_version\": \"{TESTED_CLI}\",\nconst DEFAULT_VERSION: &str = \"{TESTED_CLI}\";\nassert_eq!(v, Some(\"{TESTED_CLI}\"));\n"
             ),
         );
         file(
             "crates/fake-claude/tests/cli.rs",
             &format!(
-                "\"{PIN_CLI} (fake-claude)\"\nassert_eq!(frames[0][\"claude_code_version\"], \"{PIN_CLI}\");\n"
+                "\"{TESTED_CLI} (fake-claude)\"\nassert_eq!(frames[0][\"claude_code_version\"], \"{TESTED_CLI}\");\n"
             ),
         );
+
+        file(
+            "xtask/src/differential/typescript.rs",
+            &format!("pub const TS_SDK_VERSION: &str = \"{TESTED_TS}\";\n"),
+        );
+        file("parity/drivers/package.json", &drivers_manifest(TESTED_TS));
+        file("parity/drivers/package-lock.json", &drivers_lock(TESTED_TS));
 
         self.git(&["init", "--quiet"]);
         let origin = self.origin.to_str().unwrap().replace('\\', "/");
@@ -466,6 +550,7 @@ impl Fixture {
         command.current_dir(&self.root).args(arguments).args(extra);
         isolate(&mut command, &self.config);
         command.env("XTASK_SEMVER_CHECKS", self.semver_tool());
+        command.env("PARITY_NPM", self.npm_tool());
         if let Some(cargo) = cargo {
             command.env("CARGO", cargo);
         }
@@ -599,7 +684,7 @@ fn prepare_turns_the_first_release_candidate_into_a_section_without_a_tag() {
     );
     assert!(
         changelog.contains(
-            "\n\nUpstream: Python SDK 0.2.182, CLI 2.1.325\n\n### Added\n\n- The first release.\n"
+            "\n\nUpstream: Python SDK 0.2.182, CLI 2.1.330\n\n### Added\n\n- The first release.\n"
         ),
         "{changelog}"
     );
@@ -667,7 +752,7 @@ fn prepare_patch_drafts_the_entries_from_the_commits_since_the_previous_tag() {
         .unwrap();
     assert!(
         section.ends_with(
-            "\n\nUpstream: Python SDK 0.2.182, CLI 2.1.325\n\n### Added\n\n- a feature\n\n### Changed\n\n- tidier\n\n### Fixed\n\n- a fix\n"
+            "\n\nUpstream: Python SDK 0.2.182, CLI 2.1.330\n\n### Added\n\n- a feature\n\n### Changed\n\n- tidier\n\n### Fixed\n\n- a fix\n"
         ),
         "{section}"
     );
@@ -714,7 +799,7 @@ fn prepare_minor_moves_the_readme_snippets_and_the_upstream_range() {
     let changelog = fixture.read("CHANGELOG.md");
     assert!(
         changelog.contains(
-            "\n\nUpstream: Python SDK 0.2.182, CLI 2.1.325\n\n### Changed\n\n- Hand-written.\n"
+            "\n\nUpstream: Python SDK 0.2.182, CLI 2.1.330\n\n### Changed\n\n- Hand-written.\n"
         ),
         "{changelog}"
     );
@@ -1163,7 +1248,9 @@ fn sync_to_a_cli_only_release_moves_every_copy_and_the_pin() {
     let report = text(&output);
     assert!(report.contains("verdict: cli-only"), "{report}");
     assert!(
-        report.contains("Python SDK 0.2.182 -> 0.2.183, CLI 2.1.325 -> 2.1.326"),
+        report.contains(
+            "Python SDK 0.2.182 -> 0.2.183 (bundles CLI 2.1.326; the tested CLI stays 2.1.330)"
+        ),
         "{report}"
     );
 
@@ -1173,10 +1260,10 @@ fn sync_to_a_cli_only_release_moves_every_copy_and_the_pin() {
     assert!(staged.starts_with(&format!("160000 {tag} ")), "{staged}");
     assert_eq!(
         fixture.read("crates/claude-agent-rust-sdk/src/lib.rs"),
-        library("0.2.183", "2.1.326")
+        library("0.2.183", TESTED_CLI)
     );
     assert!(fixture.read("README.md").contains(
-        "It is a port of the Claude Agent SDK, version 0.2.183.\nTested\n  against 2.1.326 and logs a warning on another one."
+        "It is a port of the Claude Agent SDK, version 0.2.183.\nTested\n  against 2.1.330 and logs a warning on another one."
     ));
     assert!(
         fixture
@@ -1192,39 +1279,33 @@ fn sync_to_a_cli_only_release_moves_every_copy_and_the_pin() {
             format!("Pinned at commit\n{tag} (v0.2.183).\n")
         );
     }
-    assert!(
-        fixture
-            .read(".github/workflows/e2e.yml")
-            .contains("CLAUDE_CODE_VERSION: 2.1.326\n")
-    );
-    assert!(
-        fixture
-            .read(".github/workflows/ci.yml")
-            .contains(&format!("CLAUDE_CODE_VERSION: {}\n", reference_cli())),
-        "the offline-cli job keeps the reference CLI, which only TS_SDK_VERSION moves"
-    );
+    for workflow in [".github/workflows/e2e.yml", ".github/workflows/ci.yml"] {
+        assert!(
+            fixture
+                .read(workflow)
+                .contains("CLAUDE_CODE_VERSION: 2.1.330\n"),
+            "{workflow} keeps the tested CLI, which only cli-sync moves"
+        );
+    }
     assert_eq!(
         fixture.read("crates/claude-agent-rust-sdk/tests/workspace.rs"),
         format!(
-            "const UPSTREAM_COMMIT: &str = \"{tag}\";\nassert_eq!(CLI_VERSION, \"2.1.326\");\nassert_eq!(UPSTREAM_SDK_VERSION, \"0.2.183\");\n"
+            "const UPSTREAM_COMMIT: &str = \"{tag}\";\nassert_eq!(CLI_VERSION, \"2.1.330\");\nassert_eq!(UPSTREAM_SDK_VERSION, \"0.2.183\");\n"
         )
     );
-    assert!(
-        !fixture
-            .read("crates/fake-claude/src/scenario.rs")
-            .contains(PIN_CLI)
-    );
-    assert!(
-        !fixture
-            .read("crates/fake-claude/tests/cli.rs")
-            .contains(PIN_CLI)
-    );
+    for file in [
+        "crates/fake-claude/src/scenario.rs",
+        "crates/fake-claude/tests/cli.rs",
+    ] {
+        assert!(!fixture.read(file).contains("2.1.326"), "{file}");
+    }
+    assert!(fixture.npm_log().is_empty(), "upstream-sync ran npm");
     let page = fixture.read("docs/parity.md");
     assert!(page.contains("Python Claude Agent SDK 0.2.183"), "{page}");
     assert!(page.contains("`\"0.2.183\"`"), "{page}");
     assert_eq!(
         fixture.read("CHANGELOG.md"),
-        "# Changelog\n\n## Unreleased\n\n### Added\n\n- The first release.\n\n### Changed\n\n- Upstream moved to Python SDK 0.2.183 and CLI 2.1.326.\n"
+        "# Changelog\n\n## Unreleased\n\n### Added\n\n- The first release.\n\n### Changed\n\n- Upstream moved to Python SDK 0.2.183.\n"
     );
     assert_eq!(
         fixture.git(&["rev-list", "--count", "HEAD"]).trim(),
@@ -1258,7 +1339,7 @@ fn sync_several_releases_ahead_to_a_code_change_reports_needs_port() {
     assert!(
         fixture
             .read("CHANGELOG.md")
-            .contains("- Upstream moved to Python SDK 0.2.185 and CLI 2.1.328.")
+            .contains("- Upstream moved to Python SDK 0.2.185.")
     );
 }
 
@@ -1288,7 +1369,7 @@ fn sync_then_prepare_gives_the_range_of_upstream_releases() {
     assert!(
         changelog.contains("## 0.1.1 - ")
             && changelog.contains(
-                "\n\nUpstream: Python SDK 0.2.183 to 0.2.184, CLI 2.1.327\n\n### Changed\n\n- Upstream moved to Python SDK 0.2.184 and CLI 2.1.327.\n"
+                "\n\nUpstream: Python SDK 0.2.183 to 0.2.184, CLI 2.1.330\n\n### Changed\n\n- Upstream moved to Python SDK 0.2.184.\n"
             ),
         "{changelog}"
     );
@@ -1332,7 +1413,7 @@ fn prepare_of_a_release_gathers_its_release_candidates_and_their_upstream_range(
     let body = stable.split_once('\n').unwrap().1;
     assert_eq!(
         body,
-        "\nUpstream: Python SDK 0.2.182 to 0.2.184, CLI 2.1.327\n\n### Added\n\n- The first release.\n\n### Changed\n\n- Upstream moved to Python SDK 0.2.184 and CLI 2.1.327.\n\n### Fixed\n\n- a late fix\n",
+        "\nUpstream: Python SDK 0.2.182 to 0.2.184, CLI 2.1.330\n\n### Added\n\n- The first release.\n\n### Changed\n\n- Upstream moved to Python SDK 0.2.184.\n\n### Fixed\n\n- a late fix\n",
         "{changelog}"
     );
     assert!(
@@ -1400,6 +1481,182 @@ fn sync_refuses_an_upstream_cli_version_that_is_not_a_version() {
     let output = fixture.run(&["upstream-sync", "v0.2.186"]);
     assert_refused(&fixture, &output, "not a version X.Y.Z[-pre]");
     assert_eq!(fixture.snapshot(), before);
+}
+
+#[test]
+fn sync_refuses_a_tag_that_bundles_a_cli_newer_than_the_tested_one() {
+    let fixture = Fixture::new();
+    let before = fixture.snapshot();
+    let origin = &fixture.origin;
+    write(&origin.join("pyproject.toml"), &pyproject("0.2.186"));
+    write(
+        &origin.join("src/claude_agent_sdk/_cli_version.py"),
+        &cli_module("2.1.331"),
+    );
+    fixture.git_in(origin, &["commit", "--quiet", "--all", "--message", "Bump"]);
+    fixture.git_in(origin, &["tag", "v0.2.186"]);
+
+    let output = fixture.run(&["upstream-sync", "v0.2.186"]);
+    assert_refused(
+        &fixture,
+        &output,
+        "v0.2.186 bundles CLI 2.1.331, newer than the tested CLI_VERSION 2.1.330; move the CLI first with `cargo xtask cli-sync 2.1.331`",
+    );
+    assert_eq!(fixture.snapshot(), before);
+}
+
+// --- cli-sync ----------------------------------------------------------------
+
+#[test]
+fn cli_sync_moves_the_tested_cli_and_the_typescript_sdk_that_bundles_it() {
+    let fixture = Fixture::new();
+    fixture.npm_registry(Some("2.1.331"), Some("0.3.331"));
+    let output = fixture.run(&["cli-sync", "2.1.331"]);
+    assert!(output.status.success(), "{}", text(&output));
+    let report = text(&output);
+    assert!(
+        report.contains("cli-sync: CLI 2.1.330 -> 2.1.331, TypeScript SDK 0.3.330 -> 0.3.331"),
+        "{report}"
+    );
+    assert!(report.contains("cargo xtask parity-page"), "{report}");
+
+    let calls = fixture.npm_log();
+    assert!(
+        calls.contains("view @anthropic-ai/claude-agent-sdk@0.3.331 claudeCodeVersion\n"),
+        "{calls}"
+    );
+    assert!(
+        calls.contains(
+            "install --package-lock-only --ignore-scripts --legacy-peer-deps --no-audit --no-fund\n"
+        ),
+        "{calls}"
+    );
+    assert_eq!(
+        fixture.read("crates/claude-agent-rust-sdk/src/lib.rs"),
+        library(PIN_SDK, "2.1.331")
+    );
+    assert!(
+        fixture
+            .read("README.md")
+            .contains("against 2.1.331 and logs a warning")
+    );
+    for workflow in [".github/workflows/e2e.yml", ".github/workflows/ci.yml"] {
+        assert!(
+            fixture
+                .read(workflow)
+                .contains("CLAUDE_CODE_VERSION: 2.1.331\n"),
+            "{workflow}"
+        );
+    }
+    assert!(
+        fixture
+            .read("crates/claude-agent-rust-sdk/tests/workspace.rs")
+            .contains("assert_eq!(CLI_VERSION, \"2.1.331\");")
+    );
+    for file in [
+        "crates/fake-claude/src/scenario.rs",
+        "crates/fake-claude/tests/cli.rs",
+    ] {
+        let text = fixture.read(file);
+        assert!(
+            !text.contains(TESTED_CLI) && text.contains("2.1.331"),
+            "{file}: {text}"
+        );
+    }
+    assert_eq!(
+        fixture.read("xtask/src/differential/typescript.rs"),
+        "pub const TS_SDK_VERSION: &str = \"0.3.331\";\n"
+    );
+    assert_eq!(
+        fixture.read("parity/drivers/package.json"),
+        drivers_manifest("0.3.331")
+    );
+    assert_eq!(
+        fixture.read("parity/drivers/package-lock.json"),
+        drivers_lock("0.3.331")
+    );
+    assert!(
+        fixture.read("CHANGELOG.md").ends_with(
+            "### Changed\n\n- Upstream moved to CLI 2.1.331, the CLI the TypeScript SDK 0.3.331 bundles.\n"
+        ),
+        "{}",
+        fixture.read("CHANGELOG.md")
+    );
+    assert!(
+        fixture
+            .read("crates/claude-agent-rust-sdk/tests/workspace.rs")
+            .contains(&format!("assert_eq!(UPSTREAM_SDK_VERSION, \"{PIN_SDK}\");")),
+        "the Python pin stays"
+    );
+    assert_eq!(
+        fixture.git(&["rev-list", "--count", "HEAD"]).trim(),
+        "2",
+        "cli-sync made a commit"
+    );
+}
+
+#[test]
+fn cli_sync_refuses_before_writing_anything() {
+    let fixture = Fixture::new();
+    let before = fixture.snapshot();
+    let refused = |arguments: &[&str], message: &str| {
+        let output = fixture.run(arguments);
+        assert_refused(&fixture, &output, message);
+        assert_eq!(fixture.snapshot(), before, "{arguments:?}");
+    };
+
+    fixture.npm_registry(Some("2.1.330"), Some("0.3.330"));
+    refused(
+        &["cli-sync", "2.1.330"],
+        "CLI 2.1.330 is not newer than the tested CLI_VERSION 2.1.330",
+    );
+    refused(
+        &["cli-sync", "2.1.329"],
+        "CLI 2.1.329 is not newer than the tested CLI_VERSION 2.1.330",
+    );
+    refused(
+        &["cli-sync", "2.2.0"],
+        "CLI 2.2.0 is not a 2.1.N release, so no TypeScript SDK 0.3.N bundles it",
+    );
+    refused(&["cli-sync", "latest"], "`latest` is not a CLI version");
+    assert!(
+        fixture.npm_log().is_empty(),
+        "a refused version reached npm"
+    );
+
+    fixture.npm_registry(None, Some("0.3.331"));
+    refused(
+        &["cli-sync", "2.1.331"],
+        "@anthropic-ai/claude-agent-sdk 0.3.331 is not on the npm registry",
+    );
+
+    fixture.npm_registry(Some("2.1.999"), Some("0.3.331"));
+    refused(
+        &["cli-sync", "2.1.331"],
+        "@anthropic-ai/claude-agent-sdk 0.3.331 declares claudeCodeVersion 2.1.999, not 2.1.331",
+    );
+
+    fixture.npm_registry(Some("2.1.331"), None);
+    refused(
+        &["cli-sync", "2.1.331"],
+        "`npm install --package-lock-only` failed",
+    );
+
+    fixture.npm_registry(Some("2.1.331"), Some("0.3.330"));
+    refused(
+        &["cli-sync", "2.1.331"],
+        "package-lock.json holds @anthropic-ai/claude-agent-sdk 0.3.330, but package.json requires 0.3.331",
+    );
+
+    write(&fixture.root.join("README.md"), "edited\n");
+    fixture.npm_registry(Some("2.1.331"), Some("0.3.331"));
+    let dirty = fixture.run(&["cli-sync", "2.1.331"]);
+    assert!(!dirty.status.success());
+    assert!(
+        text(&dirty).contains("uncommitted changes"),
+        "{}",
+        text(&dirty)
+    );
 }
 
 #[test]

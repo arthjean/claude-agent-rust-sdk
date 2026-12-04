@@ -4,7 +4,10 @@ name: Upstream watch
 # release newer than the submodule pin, with the verdict (`cli-only` or
 # `needs-port`), the `cargo xtask upstream-sync <tag>` command that starts the
 # port, what `cargo xtask upstream-diff` lists, and the changelog section of
-# the release. Makes no commit and opens no pull request. The logic is in
+# the release. Opens one issue per release of the TypeScript SDK
+# (@anthropic-ai/claude-agent-sdk) newer than the version pinned in
+# parity/drivers/package.json, with its changelog section. Makes no commit
+# and opens no pull request. The logic is in
 # .github/scripts/upstream-watch.sh, tested offline by the `scripts` job of
 # ci.yml.
 on:
@@ -29,6 +32,7 @@ jobs:
     outputs:
       tag: ${{ steps.detect.outputs.tag }}
       body: ${{ steps.detect.outputs.body }}
+      typescript: ${{ steps.detect-typescript.outputs.typescript }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -47,12 +51,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+      - name: Compare the TypeScript SDK releases with its pin
+        id: detect-typescript
+        run: bash .github/scripts/upstream-watch.sh detect-typescript
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   # The only job that can write: it runs no build, only the issue search and
   # the creation.
   report:
     name: Tracking issue
     needs: detect
-    if: ${{ needs.detect.outputs.tag != '' }}
+    if: ${{ needs.detect.outputs.tag != '' || needs.detect.outputs.typescript != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -64,6 +74,7 @@ jobs:
           persist-credentials: false
 
       - name: Open the issue unless one tracks the release
+        if: ${{ needs.detect.outputs.tag != '' }}
         run: |
           printf '%s\n' "$BODY" > "$RUNNER_TEMP/upstream-watch.md"
           if [ "$DRY_RUN" = true ]; then
@@ -75,4 +86,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.detect.outputs.tag }}
           BODY: ${{ needs.detect.outputs.body }}
+          DRY_RUN: ${{ inputs.dry-run }}
+
+      - name: Open one issue per TypeScript release unless one tracks it
+        if: ${{ needs.detect.outputs.typescript != '[]' }}
+        run: |
+          count="$(jq 'length' <<< "$TYPESCRIPT")"
+          for index in $(seq 0 $((count - 1))); do
+            version="$(jq -r ".[$index].version" <<< "$TYPESCRIPT")"
+            jq -r ".[$index].body" <<< "$TYPESCRIPT" > "$RUNNER_TEMP/typescript-$index.md"
+            if [ "$DRY_RUN" = true ]; then
+              bash .github/scripts/upstream-watch.sh report-typescript "$version" "$RUNNER_TEMP/typescript-$index.md" --dry-run
+            else
+              bash .github/scripts/upstream-watch.sh report-typescript "$version" "$RUNNER_TEMP/typescript-$index.md"
+            fi
+          done
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TYPESCRIPT: ${{ needs.detect.outputs.typescript }}
           DRY_RUN: ${{ inputs.dry-run }}

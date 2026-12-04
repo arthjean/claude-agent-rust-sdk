@@ -31,7 +31,7 @@
 //!
 //! There is one module per topic of the upstream `e2e-tests/` directory,
 //! plus `handshake` for the two checks specific to this crate (the
-//! `sdk-rs` entrypoint and the native MCP dispatcher) and `harness` for
+//! default `sdk-cli` entrypoint and the native MCP dispatcher) and `harness` for
 //! the rules of the suite itself, which run without the API.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
