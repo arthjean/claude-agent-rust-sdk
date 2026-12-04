@@ -29,6 +29,23 @@ pub use conformance::{
     ConformanceFailure, run_session_store_conformance, run_session_store_conformance_skipping,
 };
 
+/// The error output of a failed CLI as a process error quotes it, before
+/// the cut to its last 2,048 UTF-16 units: every secret the TypeScript SDK
+/// recognizes replaced, as its `Fu` replaces it. `None` when the redaction
+/// passed its backtrack limit, in which case the error quotes nothing.
+#[must_use]
+pub fn redact_stderr(text: &str) -> Option<String> {
+    crate::transport::redact::redact(text)
+}
+
+/// Sets the backtrack limit of the stderr redaction for the whole process,
+/// or restores the default (1,000,000) with `None`, so a test can drive the
+/// fail-closed path. Every session of the process sees the new limit: set
+/// it only in a test binary of its own.
+pub fn set_redaction_backtrack_limit(limit: Option<usize>) {
+    crate::transport::redact::set_backtrack_limit(limit);
+}
+
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

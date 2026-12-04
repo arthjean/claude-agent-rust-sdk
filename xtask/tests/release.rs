@@ -412,7 +412,7 @@ impl Fixture {
         file(
             "README.md",
             &format!(
-                "# SDK\n\nIt is a port of the Claude Agent SDK, version {PIN_SDK}.\nTested\n  against {TESTED_CLI} and logs a warning on another one.\n\n```toml\n[dependencies]\nclaude-agent-rust-sdk = \"0.1\"\n```\n"
+                "# SDK\n\nIt is a port of the Claude Agent SDK, version {PIN_SDK}.\nTested\n  against {TESTED_CLI}. It logs its warnings through tracing.\n\n```toml\n[dependencies]\nclaude-agent-rust-sdk = \"0.1\"\n```\n"
             ),
         );
         file(
@@ -1263,7 +1263,7 @@ fn sync_to_a_cli_only_release_moves_every_copy_and_the_pin() {
         library("0.2.183", TESTED_CLI)
     );
     assert!(fixture.read("README.md").contains(
-        "It is a port of the Claude Agent SDK, version 0.2.183.\nTested\n  against 2.1.330 and logs a warning on another one."
+        "It is a port of the Claude Agent SDK, version 0.2.183.\nTested\n  against 2.1.330. It logs its warnings through tracing."
     ));
     assert!(
         fixture
@@ -1538,7 +1538,7 @@ fn cli_sync_moves_the_tested_cli_and_the_typescript_sdk_that_bundles_it() {
     assert!(
         fixture
             .read("README.md")
-            .contains("against 2.1.331 and logs a warning")
+            .contains("against 2.1.331. It logs its warnings")
     );
     for workflow in [".github/workflows/e2e.yml", ".github/workflows/ci.yml"] {
         assert!(

@@ -10,6 +10,7 @@ mod command;
 mod environment;
 pub(crate) mod framing;
 mod python_text;
+pub(crate) mod redact;
 mod subprocess;
 
 use std::fmt;

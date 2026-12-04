@@ -13,7 +13,7 @@ use futures_util::FutureExt;
 use futures_util::future::Shared;
 use futures_util::stream;
 use serde_json::Value;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::process::{ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -21,14 +21,17 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use super::command::build_arguments;
 use super::environment::{active_trace_context, build_environment};
-use super::framing::{LineFramer, oversize_error, parse_stdout_line};
+use super::framing::{LineFramer, char_count, oversize_error, parse_stdout_line};
+use super::redact::QuotedTail;
 use super::{MessageStream, Transport};
 use crate::cli::{Platform, find_cli, reject_windows_batch_cli};
 use crate::error::{Error, Result};
 use crate::process::{self, Exit, ProcessHandle, wait_for_exit_code};
 use crate::types::{BoxFuture, ClaudeAgentOptions, StderrCallback};
 
-const DEFAULT_MAX_BUFFER_SIZE: usize = 1024 * 1024;
+/// Characters of a stderr line without a newline after which it is
+/// delivered anyway, when `max_buffer_size` is unset: upstream's default.
+const DEFAULT_STDERR_LINE_LIMIT: usize = 1024 * 1024;
 const MESSAGE_QUEUE_CAPACITY: usize = 100;
 const STDOUT_CHUNK_SIZE: usize = 64 * 1024;
 const STDERR_CHUNK_SIZE: usize = 8 * 1024;
@@ -39,7 +42,6 @@ const CLOSE_BUDGET: Duration = Duration::from_secs(20);
 const WRITE_LOCK_LIMIT: Duration = Duration::from_secs(5);
 const STDERR_STOP_LIMIT: Duration = Duration::from_secs(1);
 const OUTPUT_DRAIN_LIMIT: Duration = Duration::from_secs(1);
-const SKIPPED_TAIL_PREVIEW_CHARS: usize = 200;
 /// Bytes of error output a process error keeps, the last lines first kept.
 const STDERR_TAIL_BYTES: usize = 8 * 1024;
 /// Time the end of the error output is awaited once the process failed.
@@ -68,12 +70,22 @@ type SharedClose = Shared<BoxFuture<'static, ()>>;
 ///
 /// # Message framing
 ///
-/// One task owns the standard output. It splits on line feeds only,
-/// reassembles messages split across reads, skips blank lines and lines
-/// that do not start with `{`, and stops at the first line that looks like
-/// JSON but does not parse. A message longer than `max_buffer_size` bytes
-/// (default 1,048,576) is an error. The limit counts bytes, where the
-/// upstream Python SDK counts characters.
+/// One task owns the standard output. As the TypeScript SDK reads it, a
+/// line feed, a carriage return and line feed, or a lone carriage return
+/// ends a line; messages split across reads are reassembled; a blank line,
+/// a `null` and a line that is not JSON are skipped with a `debug` event,
+/// so one bad line never ends the session; any other JSON value is a
+/// message. A message has no size limit unless `max_buffer_size` is set:
+/// then a line, complete or not, longer than that many characters is an
+/// error that ends the stream, as in the upstream Python SDK.
+///
+/// # Error output
+///
+/// Another task always reads the standard error of the CLI, so the CLI
+/// never holds the terminal of this program. Without a `stderr` callback
+/// the text is copied to the standard error of this program as it is
+/// read; with one, the callback receives each line as written. Either way
+/// the last 8 KiB are kept for the error of a failed process.
 ///
 /// # Cancellation
 ///
@@ -142,7 +154,7 @@ struct Connection {
     process: ProcessHandle,
     messages: Option<mpsc::Receiver<Result<Value>>>,
     reader: JoinHandle<()>,
-    stderr: Option<StderrTask>,
+    stderr: StderrTask,
 }
 
 struct StderrTask {
@@ -243,7 +255,7 @@ impl SubprocessTransport {
                 OutputContext {
                     shared: Arc::clone(shared),
                     exit: handle.exit(),
-                    max_buffer_size: self.max_buffer_size(),
+                    max_buffer_size: self.options.max_buffer_size,
                     version_check: VersionCheck {
                         done: self.skip_version_check,
                         cli_path,
@@ -253,23 +265,25 @@ impl SubprocessTransport {
             )),
             None => tokio::spawn(std::future::ready(())),
         };
-        let stderr = self
-            .options
-            .stderr
-            .clone()
-            .zip(streams.stderr)
-            .map(|(callback, stream)| {
-                let (stop, stopped) = oneshot::channel();
-                shared.stderr_tail.start();
-                let task = crate::caller_context::spawn(forward_stderr(
-                    stream,
-                    callback,
-                    self.max_buffer_size(),
-                    stopped,
-                    shared.stderr_tail.clone(),
-                ));
-                StderrTask { stop, task }
-            });
+        let (stop, stopped) = oneshot::channel();
+        let sink = match self.options.stderr.clone() {
+            Some(callback) => StderrSink::Callback(callback),
+            None => StderrSink::Copy(Box::new(tokio::io::stderr())),
+        };
+        let task = match streams.stderr {
+            Some(stream) => crate::caller_context::spawn(forward_stderr(
+                stream,
+                sink,
+                self.stderr_line_limit(),
+                stopped,
+                shared.stderr_tail.clone(),
+            )),
+            None => {
+                shared.stderr_tail.finish();
+                tokio::spawn(std::future::ready(()))
+            }
+        };
+        let stderr = StderrTask { stop, task };
 
         *inner.stdin.lock().await = streams.stdin;
         *lock(&inner.state) = State::Connected(Box::new(Connection {
@@ -427,10 +441,10 @@ impl SubprocessTransport {
         Ok(())
     }
 
-    fn max_buffer_size(&self) -> usize {
+    fn stderr_line_limit(&self) -> usize {
         self.options
             .max_buffer_size
-            .unwrap_or(DEFAULT_MAX_BUFFER_SIZE)
+            .unwrap_or(DEFAULT_STDERR_LINE_LIMIT)
     }
 
     fn spawn_error(&self, cli_path: &Path, error: std::io::Error) -> Error {
@@ -527,11 +541,7 @@ fn prepare_command(
         .envs(environment.into_entries())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(if options.stderr.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::inherit()
-        });
+        .stderr(Stdio::piped());
     if let Some(cwd) = working_directory(options) {
         command.current_dir(cwd);
     }
@@ -553,13 +563,6 @@ async fn shut_down(inner: Arc<Inner>, connection: Connection) {
         stderr,
     } = connection;
 
-    if let Some(StderrTask { stop, mut task }) = stderr {
-        let _ = stop.send(());
-        if timeout(STDERR_STOP_LIMIT, &mut task).await.is_err() {
-            task.abort();
-        }
-    }
-
     let mut stdin = match timeout(WRITE_LOCK_LIMIT, inner.stdin.lock()).await {
         Ok(stdin) => stdin,
         Err(_) => {
@@ -572,6 +575,7 @@ async fn shut_down(inner: Arc<Inner>, connection: Connection) {
     drop(stdin);
 
     let exit = process.shut_down(deadline).await;
+    stop_stderr(stderr, deadline).await;
     let exited_on_its_own = exit.is_some_and(|exit| !exit.forced);
     let drain_until = deadline.min(Instant::now() + OUTPUT_DRAIN_LIMIT);
     if !exited_on_its_own || timeout_at(drain_until, &mut reader).await.is_err() {
@@ -581,10 +585,25 @@ async fn shut_down(inner: Arc<Inner>, connection: Connection) {
     *lock(&shared.exit_error) = None;
 }
 
+/// Waits for the error output to end once the process has, so the CLI
+/// never writes into a closed pipe while it shuts down, then stops its
+/// reader: a descendant of the CLI can hold the pipe open.
+async fn stop_stderr(stderr: StderrTask, deadline: Instant) {
+    let StderrTask { stop, mut task } = stderr;
+    let limit = deadline.min(Instant::now() + STDERR_STOP_LIMIT);
+    if timeout_at(limit, &mut task).await.is_ok() {
+        return;
+    }
+    let _ = stop.send(());
+    if timeout(STDERR_STOP_LIMIT, &mut task).await.is_err() {
+        task.abort();
+    }
+}
+
 struct OutputContext {
     shared: Arc<SharedState>,
     exit: watch::Receiver<Option<Exit>>,
-    max_buffer_size: usize,
+    max_buffer_size: Option<usize>,
     version_check: VersionCheck,
 }
 
@@ -611,56 +630,45 @@ async fn read_output<R>(
             }
         };
         for line in framer.push(&chunk[..read]) {
-            if line.len() > limit {
-                let _ = sender.send(Err(oversize_error(line.len(), limit))).await;
+            if let Some(limit) = limit
+                && char_count(&line) > limit
+            {
+                let _ = sender
+                    .send(Err(oversize_error(char_count(&line), limit)))
+                    .await;
                 return;
             }
-            match parse_stdout_line(&line) {
-                Ok(None) => {}
-                Ok(Some(message)) => {
-                    context.version_check.observe(&message);
-                    if sender.send(Ok(message)).await.is_err() {
-                        return;
-                    }
-                }
-                Err(error) => {
-                    let _ = sender.send(Err(error)).await;
+            if let Some(message) = parse_stdout_line(&line) {
+                context.version_check.observe(&message);
+                if sender.send(Ok(message)).await.is_err() {
                     return;
                 }
             }
         }
-        if framer.pending_len() > limit {
-            let error = oversize_error(framer.pending_len(), limit);
+        if let Some(limit) = limit
+            && framer.pending_chars() > limit
+        {
+            let error = oversize_error(framer.pending_chars(), limit);
             let _ = sender.send(Err(error)).await;
             return;
         }
     }
     drop(stdout);
 
-    let tail = framer.flush();
-    match parse_stdout_line(&tail) {
-        Ok(None) => {}
-        Ok(Some(message)) => {
-            if sender.send(Ok(message)).await.is_err() {
-                return;
-            }
-        }
-        Err(_) => {
-            let preview: String = String::from_utf8_lossy(&tail)
-                .chars()
-                .take(SKIPPED_TAIL_PREVIEW_CHARS)
-                .collect();
-            tracing::debug!(tail = %preview, "dropping truncated JSON at end of CLI stdout");
-        }
+    if let Some(message) = parse_stdout_line(&framer.flush())
+        && sender.send(Ok(message)).await.is_err()
+    {
+        return;
     }
 
     let code = wait_for_exit_code(&mut context.exit).await;
     if code != 0 && !context.shared.closing.load(Ordering::SeqCst) {
-        let stderr = context.shared.stderr_tail.text().await;
-        let error = Error::process(
+        let (stderr, quote) = context.shared.stderr_tail.contents().await;
+        let error = Error::process_quoting(
             format!("Command failed with exit code {code}"),
             Some(code),
             stderr,
+            quote,
         );
         *lock(&context.shared.exit_error) = Some(error.clone());
         let _ = sender.send(Err(error)).await;
@@ -685,71 +693,42 @@ impl VersionCheck {
         let reported = message.get("claude_code_version");
         let version = reported.and_then(Value::as_str).and_then(parse_version);
         let cli_path = self.cli_path.display();
-        match version {
-            None => tracing::warn!(
+        if version.is_none() {
+            let text = format!(
                 "Claude Code at {cli_path} is too old to report its version, and may be \
                  unsupported in the Agent SDK. Minimum required version is {}. Some features \
                  may not work correctly.",
                 crate::MINIMUM_CLI_VERSION,
-            ),
-            Some(version) => warn_if_untested(version, &cli_path.to_string()),
+            );
+            tracing::warn!("{text}");
+            crate::warning::print_without_subscriber(&text);
         }
         if self.verbatim_prompts
             && version.is_none_or(|version| version < VERBATIM_PROMPTS_MINIMUM_CLI_VERSION)
         {
             let (major, minor, patch) = VERBATIM_PROMPTS_MINIMUM_CLI_VERSION;
-            let reported = reported.and_then(Value::as_str).unwrap_or("unknown");
-            tracing::warn!(
+            let reported = reported_version_text(reported);
+            let text = format!(
                 "verbatim_prompts is enabled, but Claude Code version {reported} at {cli_path} \
                  ignores it: prompts will still have @path mentions expanded and slash commands \
                  dispatched. Claude Code {major}.{minor}.{patch} or later is required.",
             );
+            tracing::warn!("{text}");
+            crate::warning::print_without_subscriber(&text);
         }
     }
 }
 
-/// A CLI install, by path and version.
-type CliRelease = (String, (u64, u64, u64));
-
-/// The CLI installs already warned about as untested in this process.
-static WARNED_UNTESTED: std::sync::Mutex<std::collections::BTreeSet<CliRelease>> =
-    std::sync::Mutex::new(std::collections::BTreeSet::new());
-
-/// Warns when the CLI is not [`CLI_VERSION`](crate::CLI_VERSION), the one
-/// release this crate is tested against, once per process for each path
-/// and version. Python runs the CLI bundled in its wheel, so the two always
-/// match there; this crate runs the CLI installed on the machine, which can
-/// be any release, and a program that opens many sessions would otherwise
-/// log the same warning for each.
-fn warn_if_untested(version: (u64, u64, u64), cli_path: &str) {
-    let Some(tested) = parse_version(crate::CLI_VERSION) else {
-        return;
-    };
-    if version == tested {
-        return;
-    }
-    let first = WARNED_UNTESTED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert((cli_path.to_owned(), version));
-    if !first {
-        return;
-    }
-    let (major, minor, patch) = version;
-    let tested_text = crate::CLI_VERSION;
-    match version.cmp(&tested) {
-        std::cmp::Ordering::Equal => {}
-        std::cmp::Ordering::Less => tracing::warn!(
-            "Claude Code {major}.{minor}.{patch} at {cli_path} is older than {tested_text}, the \
-             version this release of the SDK is tested against: an option it does not know \
-             makes it exit with an error. Update Claude Code, or point cli_path at a \
-             {tested_text} install."
-        ),
-        std::cmp::Ordering::Greater => tracing::warn!(
-            "Claude Code {major}.{minor}.{patch} at {cli_path} is newer than {tested_text}, the \
-             version this release of the SDK is tested against: what it added since may not \
-             be handled."
-        ),
+/// The reported version as upstream's `version or "unknown"` writes it: a
+/// missing, `null`, empty, zero or `false` value is `unknown`.
+fn reported_version_text(reported: Option<&Value>) -> String {
+    match reported {
+        Some(Value::String(text)) if !text.is_empty() => text.clone(),
+        Some(Value::Number(number)) if number.as_f64() != Some(0.0) => number.to_string(),
+        Some(Value::Bool(true)) => "True".to_owned(),
+        Some(Value::Array(items)) if !items.is_empty() => Value::Array(items.clone()).to_string(),
+        Some(Value::Object(map)) if !map.is_empty() => Value::Object(map.clone()).to_string(),
+        _ => "unknown".to_owned(),
     }
 }
 
@@ -773,44 +752,32 @@ fn leading_number(text: &str) -> Option<(u64, &str)> {
     Some((text[..digits].parse().ok()?, &text[digits..]))
 }
 
-/// The last lines of error output, kept for [`Error::stderr`] while a
-/// task forwards them to the stderr callback.
+/// The last [`STDERR_TAIL_BYTES`] of the error output, kept for
+/// [`Error::stderr`] whether or not a callback is set.
 #[derive(Clone, Default)]
 struct StderrTail(Arc<TailState>);
 
 #[derive(Default)]
 struct TailState {
-    text: Mutex<Option<String>>,
+    text: Mutex<String>,
+    /// The output as the TypeScript SDK buffers it for the text of the
+    /// error, redacted before each cut.
+    quoted: Mutex<QuotedTail>,
     done: tokio::sync::Notify,
     finished: AtomicBool,
 }
 
 impl StderrTail {
-    /// Starts the capture; without it, [`Self::text`] stays `None`.
-    fn start(&self) {
-        *lock(&self.0.text) = Some(String::new());
-    }
-
-    fn push(&self, line: &str) {
+    fn push(&self, piece: &str) {
+        lock(&self.0.quoted).push(piece);
         let mut text = lock(&self.0.text);
-        let Some(text) = text.as_mut() else {
-            return;
-        };
-        text.push_str(line);
-        text.push('\n');
-        while text.len() > STDERR_TAIL_BYTES {
-            match text.find('\n') {
-                Some(end) if end + 1 < text.len() => {
-                    text.drain(..=end);
-                }
-                _ => {
-                    let mut cut = text.len() - STDERR_TAIL_BYTES;
-                    while !text.is_char_boundary(cut) {
-                        cut += 1;
-                    }
-                    text.drain(..cut);
-                }
+        text.push_str(piece);
+        if text.len() > STDERR_TAIL_BYTES {
+            let mut cut = text.len() - STDERR_TAIL_BYTES;
+            while !text.is_char_boundary(cut) {
+                cut += 1;
             }
+            text.drain(..cut);
         }
     }
 
@@ -819,33 +786,101 @@ impl StderrTail {
         self.0.done.notify_waiters();
     }
 
-    /// The captured text, once the forwarding task has read the end of the
-    /// output or [`STDERR_TAIL_WAIT`] has passed; `None` when nothing was
-    /// captured.
-    async fn text(&self) -> Option<String> {
-        if lock(&self.0.text).is_none() {
-            return None;
-        }
+    /// The kept text without its trailing whitespace (`None` when it is
+    /// empty) and the redacted text the error quotes, once the reader has
+    /// read the end of the output or [`STDERR_TAIL_WAIT`] has passed.
+    async fn contents(&self) -> (Option<String>, Option<String>) {
         let done = self.0.done.notified();
         if !self.0.finished.load(Ordering::SeqCst) {
             let _ = timeout(STDERR_TAIL_WAIT, done).await;
         }
-        let text = lock(&self.0.text).clone()?;
+        let quote = lock(&self.0.quoted).quote();
+        let text = lock(&self.0.text);
         let text = text.trim_end();
-        (!text.is_empty()).then(|| text.to_owned())
+        ((!text.is_empty()).then(|| text.to_owned()), quote)
+    }
+
+    #[cfg(test)]
+    async fn text(&self) -> Option<String> {
+        self.contents().await.0
+    }
+}
+
+/// Where the error output goes besides the kept tail.
+enum StderrSink {
+    /// The `stderr` callback, line by line.
+    Callback(StderrCallback),
+    /// The standard error of this program, as read. A write that fails,
+    /// such as on a closed standard error, is dropped.
+    Copy(Box<dyn AsyncWrite + Send + Sync + Unpin>),
+}
+
+/// Splits the error output into lines that keep their line feed, the text
+/// as the CLI wrote it. A line without a line feed is delivered once it
+/// passes the limit, in characters, as upstream delivers it; the bytes of
+/// a character the read cut in two wait for the rest of it.
+#[derive(Default)]
+struct StderrLines {
+    pending: Vec<u8>,
+}
+
+impl StderrLines {
+    fn push(&mut self, chunk: &[u8], limit: usize) -> Vec<String> {
+        let mut lines = Vec::new();
+        for piece in chunk.split_inclusive(|byte| *byte == b'\n') {
+            self.pending.extend_from_slice(piece);
+            if piece.ends_with(b"\n") {
+                lines
+                    .push(String::from_utf8_lossy(&std::mem::take(&mut self.pending)).into_owned());
+            }
+        }
+        if char_count(&self.pending) > limit {
+            let complete = self.pending.len() - incomplete_utf8_suffix(&self.pending);
+            let rest = self.pending.split_off(complete);
+            lines.push(
+                String::from_utf8_lossy(&std::mem::replace(&mut self.pending, rest)).into_owned(),
+            );
+        }
+        lines
+    }
+
+    fn flush(&mut self) -> Option<String> {
+        let pending = std::mem::take(&mut self.pending);
+        (!pending.is_empty()).then(|| String::from_utf8_lossy(&pending).into_owned())
+    }
+}
+
+/// The length of the UTF-8 sequence that `bytes` ends in the middle of, or
+/// 0 when it ends on a character boundary.
+fn incomplete_utf8_suffix(bytes: &[u8]) -> usize {
+    match std::str::from_utf8(bytes) {
+        Ok(_) => 0,
+        Err(error) if error.error_len().is_none() => bytes.len() - error.valid_up_to(),
+        Err(_) => {
+            let start = bytes.len().saturating_sub(3);
+            (start..bytes.len())
+                .find(|index| {
+                    std::str::from_utf8(&bytes[*index..])
+                        .err()
+                        .is_some_and(|error| {
+                            error.valid_up_to() == 0 && error.error_len().is_none()
+                        })
+                })
+                .map_or(0, |index| bytes.len() - index)
+        }
     }
 }
 
 async fn forward_stderr<R>(
     mut stream: R,
-    callback: StderrCallback,
-    max_buffer_size: usize,
+    mut sink: StderrSink,
+    line_limit: usize,
     mut stopped: oneshot::Receiver<()>,
     tail: StderrTail,
 ) where
     R: AsyncRead + Unpin,
 {
-    let mut framer = LineFramer::default();
+    let mut lines = StderrLines::default();
     let mut chunk = vec![0_u8; STDERR_CHUNK_SIZE];
     loop {
         let read = tokio::select! {
@@ -857,25 +892,33 @@ async fn forward_stderr<R>(
             Ok(0) | Err(_) => break,
             Ok(read) => read,
         };
-        for line in framer.push(&chunk[..read]) {
-            emit_stderr_line(&callback, &tail, &line).await;
+        if let StderrSink::Copy(output) = &mut sink {
+            let _ = output.write_all(&chunk[..read]).await;
+            let _ = output.flush().await;
         }
-        if framer.pending_len() > max_buffer_size {
-            emit_stderr_line(&callback, &tail, &framer.flush()).await;
+        for line in lines.push(&chunk[..read], line_limit) {
+            emit_stderr_line(callback(&sink), &tail, line).await;
         }
     }
-    emit_stderr_line(&callback, &tail, &framer.flush()).await;
+    if let Some(line) = lines.flush() {
+        emit_stderr_line(callback(&sink), &tail, line).await;
+    }
     tail.finish();
 }
 
-async fn emit_stderr_line(callback: &StderrCallback, tail: &StderrTail, line: &[u8]) {
-    let text = String::from_utf8_lossy(line);
-    let text = text.trim_end();
-    if text.is_empty() {
-        return;
+fn callback(sink: &StderrSink) -> Option<&StderrCallback> {
+    match sink {
+        StderrSink::Callback(callback) => Some(callback),
+        StderrSink::Copy(_) => None,
     }
-    tail.push(text);
-    let call = AssertUnwindSafe(|| callback.call(text.to_owned()));
+}
+
+async fn emit_stderr_line(callback: Option<&StderrCallback>, tail: &StderrTail, line: String) {
+    tail.push(&line);
+    let Some(callback) = callback else {
+        return;
+    };
+    let call = AssertUnwindSafe(|| callback.call(line));
     let Ok(pending) = std::panic::catch_unwind(call) else {
         tracing::debug!("stderr callback panicked; continuing");
         return;
@@ -898,10 +941,10 @@ mod tests {
     use tokio::sync::{mpsc, oneshot, watch};
 
     use super::{
-        Exit, OutputContext, SharedState, StderrTail, VersionCheck, forward_stderr, parse_version,
-        read_output,
+        Exit, OutputContext, SharedState, StderrSink, StderrTail, VersionCheck, forward_stderr,
+        incomplete_utf8_suffix, parse_version, read_output, reported_version_text,
     };
-    use crate::error::{Error, ErrorKind, Result};
+    use crate::error::{ErrorKind, Result};
     use crate::types::StderrCallback;
 
     struct Chunks(VecDeque<Vec<u8>>);
@@ -937,7 +980,7 @@ mod tests {
 
     async fn read_all(
         chunks: impl IntoIterator<Item = impl AsRef<[u8]>>,
-        max_buffer_size: usize,
+        max_buffer_size: Option<usize>,
         exit_code: i32,
     ) -> Vec<Result<Value>> {
         let (sender, mut receiver) = mpsc::channel(1024);
@@ -997,7 +1040,7 @@ mod tests {
         let context = OutputContext {
             shared: Arc::new(SharedState::default()),
             exit,
-            max_buffer_size: MEBIBYTE,
+            max_buffer_size: None,
             version_check: VersionCheck {
                 done: true,
                 cli_path: PathBuf::from("/usr/bin/claude"),
@@ -1027,10 +1070,7 @@ mod tests {
         let first = json!({"type": "message", "id": "msg1", "content": "First message"});
         let second = json!({"type": "result", "id": "res1", "content": "Second message"});
         let chunk = format!("{first}\n{second}");
-        assert_eq!(
-            messages(read_all([chunk], MEBIBYTE, 0).await),
-            [first, second]
-        );
+        assert_eq!(messages(read_all([chunk], None, 0).await), [first, second]);
     }
 
     #[tokio::test]
@@ -1038,10 +1078,7 @@ mod tests {
         let first = json!({"type": "message", "content": "Line 1\nLine 2\nLine 3"});
         let second = json!({"type": "result", "data": "Some\nMultiline\nContent"});
         let chunk = format!("{first}\n{second}");
-        assert_eq!(
-            messages(read_all([chunk], MEBIBYTE, 0).await),
-            [first, second]
-        );
+        assert_eq!(messages(read_all([chunk], None, 0).await), [first, second]);
     }
 
     #[tokio::test]
@@ -1049,10 +1086,7 @@ mod tests {
         let first = json!({"type": "message", "id": "msg1"});
         let second = json!({"type": "result", "id": "res1"});
         let chunk = format!("{first}\n\n\n{second}\n");
-        assert_eq!(
-            messages(read_all([chunk], MEBIBYTE, 0).await),
-            [first, second]
-        );
+        assert_eq!(messages(read_all([chunk], None, 0).await), [first, second]);
     }
 
     #[tokio::test]
@@ -1067,7 +1101,7 @@ mod tests {
         });
         let complete = format!("{message}\n");
         let chunks = [&complete[..100], &complete[100..250], &complete[250..]];
-        assert_eq!(messages(read_all(chunks, MEBIBYTE, 0).await), [message]);
+        assert_eq!(messages(read_all(chunks, None, 0).await), [message]);
     }
 
     #[tokio::test]
@@ -1085,13 +1119,18 @@ mod tests {
         let complete = format!("{message}\n");
         let chunks: Vec<&[u8]> = complete.as_bytes().chunks(64 * 1024).collect();
         assert!(chunks.len() > 1);
-        assert_eq!(messages(read_all(chunks, MEBIBYTE, 0).await), [message]);
+        assert_eq!(messages(read_all(chunks, None, 0).await), [message]);
     }
 
     #[tokio::test]
     async fn pending_message_over_the_limit_is_an_error_and_stops_the_stream() {
         let huge = format!("{{\"data\": \"{}", "x".repeat(MEBIBYTE + 1000));
-        let items = read_all([huge.as_str(), "\n{\"type\": \"late\"}\n"], MEBIBYTE, 0).await;
+        let items = read_all(
+            [huge.as_str(), "\n{\"type\": \"late\"}\n"],
+            Some(MEBIBYTE),
+            0,
+        )
+        .await;
         assert_eq!(items.len(), 1);
         let error = items.into_iter().next().unwrap().unwrap_err();
         assert_eq!(error.kind(), ErrorKind::JsonDecode);
@@ -1105,7 +1144,7 @@ mod tests {
     #[tokio::test]
     async fn buffer_size_option_is_honored() {
         let huge = format!("{{\"data\": \"{}", "x".repeat(600));
-        let items = read_all([huge], 512, 0).await;
+        let items = read_all([huge], Some(512), 0).await;
         let error = items.into_iter().next().unwrap().unwrap_err();
         assert!(
             error
@@ -1117,7 +1156,7 @@ mod tests {
     #[tokio::test]
     async fn complete_oversized_line_still_raises() {
         let line = format!("{}\n", json!({"data": "x".repeat(600)}));
-        let items = read_all([line], 512, 0).await;
+        let items = read_all([line], Some(512), 0).await;
         assert_eq!(items.len(), 1);
         let error = items[0].as_ref().unwrap_err();
         assert_eq!(error.kind(), ErrorKind::JsonDecode);
@@ -1130,15 +1169,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_limit_counts_bytes_not_characters() {
-        let line = format!("{}\n", json!({"data": "\u{65e5}".repeat(200)}));
+    async fn the_limit_counts_characters_not_bytes() {
+        let message = json!({"data": "\u{65e5}".repeat(200)});
+        let line = format!("{message}\n");
         assert!(line.chars().count() < 512);
         assert!(line.len() > 512);
-        let items = read_all([line], 512, 0).await;
-        assert_eq!(
-            items[0].as_ref().err().map(Error::kind),
-            Some(ErrorKind::JsonDecode)
-        );
+        assert_eq!(messages(read_all([line], Some(512), 0).await), [message]);
+    }
+
+    #[tokio::test]
+    async fn without_a_limit_a_three_mebibyte_message_is_read_whole() {
+        let message = json!({"type": "user", "data": "x".repeat(3 * MEBIBYTE)});
+        let complete = format!("{message}\n");
+        let chunks: Vec<&[u8]> = complete.as_bytes().chunks(64 * 1024).collect();
+        assert_eq!(messages(read_all(chunks, None, 0).await), [message]);
     }
 
     #[tokio::test]
@@ -1157,7 +1201,7 @@ mod tests {
             format!("{}\n{last}\n", &large_text[3000..]),
         ];
         assert_eq!(
-            messages(read_all(chunks, MEBIBYTE, 0).await),
+            messages(read_all(chunks, None, 0).await),
             [first, large, last]
         );
     }
@@ -1170,10 +1214,7 @@ mod tests {
             "[SandboxDebug] Seccomp filtering not available\n{first}\n\
              [SandboxDebug] Another debug line\nplain text\n{second}\n"
         );
-        assert_eq!(
-            messages(read_all([chunk], MEBIBYTE, 0).await),
-            [first, second]
-        );
+        assert_eq!(messages(read_all([chunk], None, 0).await), [first, second]);
     }
 
     #[tokio::test]
@@ -1182,22 +1223,18 @@ mod tests {
         let complete = format!("{message}\n");
         let split = complete.find("   world").unwrap() + 1;
         let chunks = [&complete[..split], &complete[split..]];
-        assert_eq!(messages(read_all(chunks, MEBIBYTE, 0).await), [message]);
+        assert_eq!(messages(read_all(chunks, None, 0).await), [message]);
     }
 
     #[tokio::test]
-    async fn malformed_complete_line_raises_and_stops() {
+    async fn a_malformed_complete_line_is_skipped_and_the_stream_goes_on() {
         let items = read_all(
             ["{\"type\": \"assistant\", \"broken\n{\"type\": \"late\"}\n"],
-            MEBIBYTE,
+            None,
             0,
         )
         .await;
-        assert_eq!(items.len(), 1);
-        assert_eq!(
-            items[0].as_ref().err().map(Error::kind),
-            Some(ErrorKind::JsonDecode)
-        );
+        assert_eq!(messages(items), [json!({"type": "late"})]);
     }
 
     #[tokio::test]
@@ -1205,20 +1242,20 @@ mod tests {
         let first = json!({"type": "system", "subtype": "init"});
         let last = json!({"type": "result", "subtype": "success"});
         let chunks = [format!("{first}\n"), last.to_string()];
-        assert_eq!(messages(read_all(chunks, MEBIBYTE, 0).await), [first, last]);
+        assert_eq!(messages(read_all(chunks, None, 0).await), [first, last]);
     }
 
     #[tokio::test]
     async fn truncated_final_line_is_dropped_not_raised() {
         let first = json!({"type": "system", "subtype": "init"});
         let chunks = [format!("{first}\n"), "{\"type\": \"assis".to_owned()];
-        assert_eq!(messages(read_all(chunks, MEBIBYTE, 0).await), [first]);
+        assert_eq!(messages(read_all(chunks, None, 0).await), [first]);
     }
 
     #[tokio::test]
     async fn non_zero_exit_code_ends_the_stream_with_a_process_error() {
         let first = json!({"type": "system", "subtype": "init"});
-        let mut items = read_all([format!("{first}\n")], MEBIBYTE, 3).await;
+        let mut items = read_all([format!("{first}\n")], None, 3).await;
         assert_eq!(items.len(), 2);
         let error = items.pop().unwrap().unwrap_err();
         assert_eq!(error.exit_code(), Some(3));
@@ -1269,13 +1306,16 @@ mod tests {
         let (_stop, stopped) = oneshot::channel();
         forward_stderr(
             Chunks::new(["line 1\nline 2\n", "line 3"]),
-            callback,
+            StderrSink::Callback(callback),
             1024,
             stopped,
             StderrTail::default(),
         )
         .await;
-        assert_eq!(*received.lock().unwrap(), ["line 1", "line 2", "line 3"]);
+        assert_eq!(
+            *received.lock().unwrap(),
+            ["line 1\n", "line 2\n", "line 3"]
+        );
     }
 
     #[tokio::test]
@@ -1296,13 +1336,13 @@ mod tests {
         let (_stop, stopped) = oneshot::channel();
         forward_stderr(
             Chunks::new(["a\nb\n"]),
-            callback,
+            StderrSink::Callback(callback),
             1024,
             stopped,
             StderrTail::default(),
         )
         .await;
-        assert_eq!(*received.lock().unwrap(), ["a", "b"]);
+        assert_eq!(*received.lock().unwrap(), ["a\n", "b\n"]);
     }
 
     #[tokio::test]
@@ -1314,7 +1354,7 @@ mod tests {
                 "a warning that got ",
                 "split across two reads\nnext line  \n\n",
             ]),
-            callback,
+            StderrSink::Callback(callback),
             1024,
             stopped,
             StderrTail::default(),
@@ -1322,7 +1362,11 @@ mod tests {
         .await;
         assert_eq!(
             *received.lock().unwrap(),
-            ["a warning that got split across two reads", "next line"]
+            [
+                "a warning that got split across two reads\n",
+                "next line  \n",
+                "\n"
+            ]
         );
     }
 
@@ -1332,7 +1376,7 @@ mod tests {
         let (_stop, stopped) = oneshot::channel();
         forward_stderr(
             Chunks::new(["aaaaa", "aaaaa", "aaaaa", "bbb\n"]),
-            callback,
+            StderrSink::Callback(callback),
             10,
             stopped,
             StderrTail::default(),
@@ -1340,7 +1384,7 @@ mod tests {
         .await;
         assert_eq!(
             *received.lock().unwrap(),
-            ["a".repeat(15), "bbb".to_owned()]
+            ["a".repeat(15), "bbb\n".to_owned()]
         );
     }
 
@@ -1351,7 +1395,7 @@ mod tests {
         let (mut writer, reader) = tokio::io::duplex(1024);
         let task = tokio::spawn(forward_stderr(
             reader,
-            callback,
+            StderrSink::Callback(callback),
             1024,
             stopped,
             StderrTail::default(),
@@ -1363,5 +1407,75 @@ mod tests {
         task.await.unwrap();
         assert_eq!(*received.lock().unwrap(), ["Error: model overloaded"]);
         drop(writer);
+    }
+
+    #[tokio::test]
+    async fn a_character_cut_by_the_line_limit_waits_for_its_last_bytes() {
+        let (callback, received) = recording_callback();
+        let (_stop, stopped) = oneshot::channel();
+        let text = "abc\u{e9}def\n".as_bytes();
+        forward_stderr(
+            Chunks::new([&text[..4], &text[4..]]),
+            StderrSink::Callback(callback),
+            3,
+            stopped,
+            StderrTail::default(),
+        )
+        .await;
+        assert_eq!(*received.lock().unwrap(), ["abc", "\u{e9}def\n"]);
+    }
+
+    #[tokio::test]
+    async fn without_a_callback_the_error_output_is_copied_as_read_and_kept_as_the_tail() {
+        let (output, mut copy) = tokio::io::duplex(1024);
+        let (_stop, stopped) = oneshot::channel();
+        let tail = StderrTail::default();
+        forward_stderr(
+            Chunks::new(["one\n", "two  \n\nthree"]),
+            StderrSink::Copy(Box::new(output)),
+            1024,
+            stopped,
+            tail.clone(),
+        )
+        .await;
+        let mut copied = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut copy, &mut copied)
+            .await
+            .unwrap();
+        assert_eq!(copied, "one\ntwo  \n\nthree");
+        assert_eq!(tail.text().await.as_deref(), Some("one\ntwo  \n\nthree"));
+    }
+
+    #[tokio::test]
+    async fn the_tail_keeps_the_last_eight_kibibytes() {
+        let tail = StderrTail::default();
+        tail.push(&"a".repeat(2000));
+        tail.push(&"b".repeat(8000));
+        tail.finish();
+        let text = tail.text().await.unwrap();
+        assert_eq!(text.len(), 8 * 1024);
+        assert_eq!(text, format!("{}{}", "a".repeat(192), "b".repeat(8000)));
+    }
+
+    #[test]
+    fn an_incomplete_utf8_suffix_is_measured_even_after_an_invalid_byte() {
+        assert_eq!(incomplete_utf8_suffix(b"abc"), 0);
+        assert_eq!(incomplete_utf8_suffix(b"ab\xc3"), 1);
+        assert_eq!(incomplete_utf8_suffix(b"\xffab\xe6\x97"), 2);
+        assert_eq!(incomplete_utf8_suffix(b"ab\xff"), 0);
+    }
+
+    #[test]
+    fn a_reported_version_reads_as_upstream_prints_it() {
+        assert_eq!(reported_version_text(None), "unknown");
+        assert_eq!(reported_version_text(Some(&json!(null))), "unknown");
+        assert_eq!(reported_version_text(Some(&json!(""))), "unknown");
+        assert_eq!(reported_version_text(Some(&json!(0))), "unknown");
+        assert_eq!(reported_version_text(Some(&json!(false))), "unknown");
+        assert_eq!(reported_version_text(Some(&json!([]))), "unknown");
+        assert_eq!(reported_version_text(Some(&json!("2.1"))), "2.1");
+        assert_eq!(reported_version_text(Some(&json!(2))), "2");
+        assert_eq!(reported_version_text(Some(&json!(true))), "True");
+        assert_eq!(reported_version_text(Some(&json!(["x"]))), "[\"x\"]");
     }
 }

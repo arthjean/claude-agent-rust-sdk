@@ -20,7 +20,7 @@ use tokio::runtime::Handle;
 
 use crate::control::{ControlSession, Inbox};
 use crate::error::{Error, Result};
-use crate::message_parser::parse_message;
+use crate::message_parser::parse_frame;
 use crate::prompt::{Prompt, one_shot_text_message};
 use crate::transport::SharedTransport;
 use crate::types::{BoxFuture, ClaudeAgentOptions, Message};
@@ -207,7 +207,7 @@ impl Stream for QueryStream {
                         this.phase = Phase::Running(inbox);
                         return Poll::Pending;
                     }
-                    Poll::Ready(Some(Ok(frame))) => match parse_message(frame) {
+                    Poll::Ready(Some(Ok(frame))) => match parse_frame(frame) {
                         Ok(message) => {
                             this.phase = Phase::Running(inbox);
                             return Poll::Ready(Some(Ok(message)));

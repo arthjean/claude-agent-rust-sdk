@@ -24,12 +24,14 @@
 //!   exceptions are the texts upstream writes with the cause inside, kept
 //!   word for word: `Cannot write to process that exited with error: ...`
 //!   and `Failed to write to process stdin: ...`.
-//! - [`Error::stderr`] holds the last lines the CLI wrote to its error
-//!   output when they were captured (a [`StderrCallback`](crate::StderrCallback)
-//!   was set), where Python always says "Check stderr output for details".
-//!   The text of the error leaves them out, where Python's text appends the
-//!   placeholder, and its `Debug` form shows only their size, so logging an
-//!   error, with `{}` or `{:?}`, never logs the CLI's error output.
+//! - [`Error::stderr`] holds the last 8 KiB the CLI wrote to its error
+//!   output, with or without a [`StderrCallback`](crate::StderrCallback),
+//!   where Python always says "Check stderr output for details". The text
+//!   of the error ends with the last 2,048 characters of that output, its
+//!   tokens and keys replaced as the TypeScript SDK replaces them, as the
+//!   TypeScript error does; its `Debug` form shows only the size of
+//!   [`Error::stderr`], so logging an error never logs a credential the CLI
+//!   printed.
 //! - A control request from the CLI that lacks a field is answered with a
 //!   text naming the request and the field ("Missing required field in
 //!   can_use_tool request: 'input'"), where Python answers the bare
@@ -52,6 +54,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use crate::session_store::UnsupportedStoreOperation;
+use crate::transport::redact;
 
 /// Result alias whose error type defaults to [`Error`].
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -188,6 +191,9 @@ struct Inner {
 struct Detail {
     exit_code: Option<i32>,
     stderr: Option<String>,
+    /// The `. stderr: ...` end of the text of a process error, so a hint
+    /// can be placed before it.
+    stderr_suffix: Option<String>,
     result: Option<ResultErrorData>,
     line: Option<String>,
     data: Option<Value>,
@@ -229,6 +235,7 @@ impl Error {
                 detail: Detail {
                     exit_code: shared.detail.exit_code,
                     stderr: shared.detail.stderr.clone(),
+                    stderr_suffix: shared.detail.stderr_suffix.clone(),
                     result: shared.detail.result.clone(),
                     line: shared.detail.line.clone(),
                     data: shared.detail.data.clone(),
@@ -240,13 +247,16 @@ impl Error {
         }
     }
 
-    /// Returns the error with `text` appended to its message; the kind, the
-    /// source, and the data stay.
+    /// Returns the error with `text` appended to its message, before the
+    /// quoted error output of a process error; the kind, the source, and the
+    /// data stay.
     pub(crate) fn with_appended_message(self, text: &str) -> Self {
         let inner = &self.0;
+        let suffix = inner.detail.stderr_suffix.as_deref().unwrap_or_default();
+        let base = inner.message.strip_suffix(suffix).unwrap_or(&inner.message);
         Self::with_detail(
             inner.kind,
-            format!("{}{text}", inner.message),
+            format!("{base}{text}{suffix}"),
             inner.source.clone(),
             inner.detail.clone(),
         )
@@ -279,15 +289,45 @@ impl Error {
     }
 
     /// Builds an [`ErrorKind::Process`] error. The text appends the exit
-    /// code to `message`; the error output is kept for [`Error::stderr`]
-    /// only, so it never reaches a log through the text of the error.
+    /// code to `message`, then `. stderr: ` and the last 2,048 characters
+    /// of `stderr`, redacted as the TypeScript SDK redacts them (bearer and
+    /// basic credentials, API keys, access tokens, JWTs and the like become
+    /// `<token>` or a similar mark), as the TypeScript error ends. The
+    /// redaction runs before the cut, as the TypeScript SDK buffers the
+    /// output, so a secret longer than the quote is replaced whole. When
+    /// `stderr` is `None` or blank, or when its redaction cannot finish
+    /// within the bound of the matching engine, the text ends with the exit
+    /// code: unredacted text is never quoted. [`Error::stderr`] keeps
+    /// `stderr` as given.
     #[must_use]
     pub fn process(
         message: impl Into<String>,
         exit_code: Option<i32>,
         stderr: Option<String>,
     ) -> Self {
-        let message = process_text(&message.into(), exit_code);
+        let quote = stderr.as_deref().and_then(|stderr| {
+            let mut tail = redact::QuotedTail::default();
+            tail.push(stderr);
+            tail.quote()
+        });
+        Self::process_quoting(message, exit_code, stderr, quote)
+    }
+
+    /// [`Error::process`] with the text quoted after `. stderr: ` given
+    /// already redacted, from the [`QuotedTail`](redact::QuotedTail) a
+    /// session filled as it read the error output.
+    pub(crate) fn process_quoting(
+        message: impl Into<String>,
+        exit_code: Option<i32>,
+        stderr: Option<String>,
+        quote: Option<String>,
+    ) -> Self {
+        let stderr_suffix = quote.map(|tail| format!(". stderr: {tail}"));
+        let message = format!(
+            "{}{}",
+            process_text(&message.into(), exit_code),
+            stderr_suffix.as_deref().unwrap_or_default()
+        );
         Self::with_detail(
             ErrorKind::Process,
             message,
@@ -295,6 +335,7 @@ impl Error {
             Detail {
                 exit_code,
                 stderr,
+                stderr_suffix,
                 ..Detail::default()
             },
         )
@@ -536,8 +577,10 @@ impl Error {
         self.0.detail.exit_code
     }
 
-    /// The last lines the CLI wrote to its error output, for
-    /// [`ErrorKind::Process`], when they were captured.
+    /// The last 8 KiB the CLI wrote to its error output, as written, for
+    /// [`ErrorKind::Process`]. The crate always reads that output, so it is
+    /// kept with or without a [`StderrCallback`](crate::StderrCallback);
+    /// `None` when the CLI wrote nothing but whitespace.
     #[must_use]
     pub fn stderr(&self) -> Option<&str> {
         self.0.detail.stderr.as_deref()
@@ -952,13 +995,14 @@ mod tests {
     }
 
     #[test]
-    fn neither_the_text_nor_the_debug_form_shows_the_error_output_of_the_cli() {
-        let process = Error::process(
-            "Command failed",
-            Some(1),
-            Some("SECRET-TOKEN in stderr".to_owned()),
+    fn the_text_quotes_the_error_output_redacted_and_the_debug_form_only_its_size() {
+        let written = "auth failed: Authorization: Bearer a1b2c3d4e5f6g7h8i9j0";
+        let process = Error::process("Command failed", Some(1), Some(written.to_owned()));
+        assert_eq!(process.stderr(), Some(written));
+        assert_eq!(
+            process.to_string(),
+            "Command failed (exit code: 1). stderr: auth failed: Authorization: Bearer <token>"
         );
-        assert_eq!(process.stderr(), Some("SECRET-TOKEN in stderr"));
         let wrapped = Error::connection_closed("Control request interrupt failed")
             .with_source(process.clone());
         for error in [&process, &wrapped] {
@@ -967,10 +1011,22 @@ mod tests {
                 format!("{error:?}"),
                 format!("{error:#?}"),
             ] {
-                assert!(!shown.contains("SECRET-TOKEN"), "{shown}");
+                assert!(!shown.contains("a1b2c3d4e5f6g7h8i9j0"), "{shown}");
             }
         }
-        assert!(format!("{process:?}").contains("stderr: <22 bytes>"));
+        assert!(format!("{process:?}").contains("stderr: <55 bytes>"));
+    }
+
+    #[test]
+    fn an_appended_message_goes_before_the_quoted_error_output() {
+        let error = Error::process("Command failed", Some(1), Some("boom".to_owned()))
+            .with_appended_message(". Try again");
+        assert_eq!(
+            error.to_string(),
+            "Command failed (exit code: 1). Try again. stderr: boom"
+        );
+        let plain = Error::process("Command failed", Some(1), None).with_appended_message("!");
+        assert_eq!(plain.to_string(), "Command failed (exit code: 1)!");
     }
 
     #[test]
@@ -1003,7 +1059,7 @@ mod tests {
         assert_eq!(copy.stderr(), Some("boom"));
         assert_eq!(
             copy.to_string(),
-            "Command failed with exit code 3 (exit code: 3)"
+            "Command failed with exit code 3 (exit code: 3). stderr: boom"
         );
         let wrapped = copy.with_source(std::io::Error::other("pipe"));
         assert_eq!(wrapped.exit_code(), Some(3));

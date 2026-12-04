@@ -36,7 +36,7 @@ use tokio::runtime::Handle;
 
 use crate::control::{CONTROL_REQUEST_TIMEOUT, ControlSession, Inbox};
 use crate::error::{Error, ErrorKind, Result};
-use crate::message_parser::parse_message;
+use crate::message_parser::parse_frame;
 use crate::prompt::{Prompt, text_message, with_default_session};
 use crate::transport::SharedTransport;
 use crate::types::{
@@ -376,7 +376,7 @@ impl ClaudeSdkClient {
                     }
                 };
                 let frame = connection.inbox.lock().await.recv().await?;
-                let message = frame.and_then(parse_message);
+                let message = frame.and_then(parse_frame);
                 let ends =
                     message.is_err() || (until_result && matches!(message, Ok(Message::Result(_))));
                 let next = if ends {

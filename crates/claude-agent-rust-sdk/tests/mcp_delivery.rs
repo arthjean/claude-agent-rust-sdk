@@ -7,13 +7,12 @@
 mod common;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
 use claude_agent_rust_sdk::testing::MockTransport;
 use claude_agent_rust_sdk::{
     ClaudeAgentOptions, ClaudeAgentOptionsBuilder, ClaudeSdkClient, ErrorKind, McpServers,
-    McpServersDelivery, McpStdioServerConfig, SdkMcpTool, StderrCallback, SubprocessTransport,
-    ToolResult, create_sdk_mcp_server, query, query_with_transport,
+    McpServersDelivery, McpStdioServerConfig, SdkMcpTool, SubprocessTransport, ToolResult,
+    create_sdk_mcp_server, query, query_with_transport,
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -503,28 +502,14 @@ async fn the_in_process_server_of_a_mixed_map_answers_tools_list_through_the_bri
     );
 }
 
-/// A CLI older than 2.1.261 exits at once on `--await-initialize`; the
-/// error keeps the exit, with the CLI's error output, and ends with the
-/// opt-out.
+/// A CLI older than 2.1.261 exits at once on `--await-initialize`; with no
+/// `stderr` callback, the error keeps the exit and the CLI's error output,
+/// and names the opt-out before the quoted output, as TypeScript 0.3.335
+/// words it.
 #[tokio::test]
 async fn a_cli_that_does_not_know_await_initialize_fails_with_the_opt_out_hint() {
-    let fake = Fake::new(json!({
-        "init": false,
-        "read_stdin": false,
-        "steps": [
-            {"stderr": "error: unknown option '--await-initialize'\n"},
-            {"exit": 1},
-        ],
-    }));
-    let lines = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&lines);
-    let options = with_stdio(fake.options())
-        .stderr(StderrCallback::from_sync(move |line| {
-            seen.lock().unwrap().push(line.to_owned());
-        }))
-        .build()
-        .unwrap();
-    let client = ClaudeSdkClient::new(options);
+    let fake = unknown_await_initialize();
+    let client = ClaudeSdkClient::new(with_stdio(fake.options()).build().unwrap());
     let error = client.connect().await.unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Process, "{error:?}");
     assert!(
@@ -536,12 +521,64 @@ async fn a_cli_that_does_not_know_await_initialize_fails_with_the_opt_out_hint()
     let text = error.to_string();
     assert!(
         text.ends_with(
-            "Reading MCP servers from the initialize request needs Claude Code 2.1.326 or \
-             newer: update Claude Code, or set McpServersDelivery::Argv to pass the servers on \
-             the command line."
+            ". This SDK sends MCP servers over stdin by default (--await-initialize), which \
+             needs Claude Code 2.1.326 or newer: update the Claude Code you start, or set \
+             McpServersDelivery::Argv, which puts the servers' env and headers on its command \
+             line. stderr: error: unknown option '--await-initialize'"
         ),
         "{text}"
     );
+    assert!(
+        text.contains("2.1.326") && text.contains("McpServersDelivery::Argv"),
+        "{text}"
+    );
+}
+
+fn unknown_await_initialize() -> Fake {
+    Fake::new(json!({
+        "init": false,
+        "read_stdin": false,
+        "steps": [
+            {"stderr": "error: unknown option '--await-initialize'\n"},
+            {"exit": 1},
+        ],
+    }))
+}
+
+#[tokio::test]
+async fn the_opt_out_hint_is_left_out_when_the_servers_go_on_the_command_line() {
+    let fake = unknown_await_initialize();
+    let options = with_stdio(fake.options())
+        .mcp_servers_delivery(McpServersDelivery::Argv)
+        .build()
+        .unwrap();
+    let error = ClaudeSdkClient::new(options).connect().await.unwrap_err();
+    assert!(
+        matches!(
+            error.kind(),
+            ErrorKind::Process | ErrorKind::ConnectionClosed
+        ),
+        "the write of the initialize request can meet the exited process first: {error:?}"
+    );
+    let text = error.to_string();
+    assert!(!text.contains("McpServersDelivery::Argv"), "{text}");
+}
+
+#[tokio::test]
+async fn the_opt_out_hint_is_left_out_when_the_cli_fails_for_another_reason() {
+    let fake = Fake::new(json!({
+        "init": false,
+        "read_stdin": false,
+        "steps": [{"stderr": "error: invalid API key\n"}, {"exit": 1}],
+    }));
+    let error = ClaudeSdkClient::new(with_stdio(fake.options()).build().unwrap())
+        .connect()
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Process, "{error:?}");
+    let text = error.to_string();
+    assert!(!text.contains("McpServersDelivery::Argv"), "{text}");
+    assert!(text.ends_with(". stderr: error: invalid API key"), "{text}");
 }
 
 /// A fake CLI that predates `mcp_servers_applied` (2.1.300) answers

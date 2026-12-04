@@ -1934,12 +1934,12 @@ fn a_skip_without_a_comment_naming_a_gap_row_and_its_story_is_refused() {
         .collect()
     };
     assert_eq!(
-        offline_skip_problems(&job("      # TR68 (gap, story US-110).")),
+        offline_skip_problems(&job("      # TR87 (gap, story US-112).")),
         Vec::<String>::new()
     );
     for comment in [
         "      # A reason, and no row.",
-        "      # TR68, with no story.",
+        "      # TR87, with no story.",
         "      # TR1 (story US-110): TR1 is aligned.",
     ] {
         let problems = offline_skip_problems(&job(comment));

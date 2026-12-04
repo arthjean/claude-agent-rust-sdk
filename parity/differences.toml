@@ -525,12 +525,13 @@ test = "crates/claude-agent-rust-sdk/tests/shutdown.rs::descendants_end_with_the
 [behavior.shadow-warning-per-session]
 summary = "The warning that `can_use_tool` is shadowed"
 python = "Emitted once per process for each distinct message with `warnings.warn`, under the filterable category `CanUseToolShadowedWarning`."
-rust = "Logged through `tracing` at each connect, once the options, the session store, and the resume have been checked, as upstream configures the callback after them, under the target `claude_agent_rust_sdk::can_use_tool_shadowed` with the field `code = \"CLAUDE_SDK_CAN_USE_TOOL_SHADOWED\"`, so a filter can drop it alone; `ClaudeAgentOptions::can_use_tool_shadowed_warning` returns the text."
+rust = "Emitted once per process for each distinct text, at the first connect that gives it, once the options, the session store, and the resume have been checked, as upstream configures the callback after them. It is logged through `tracing` under the target `claude_agent_rust_sdk::can_use_tool_shadowed` with the field `code = \"CLAUDE_SDK_CAN_USE_TOOL_SHADOWED\"`, so a filter can drop it alone, and printed to standard error when no global default subscriber is set; `ClaudeAgentOptions::can_use_tool_shadowed_warning` returns the text."
 ref = "src/claude_agent_sdk/types.py:2374-2380"
 anchor = "warnings.warn(message, CanUseToolShadowedWarning, stacklevel=2)"
 category = "deliberate"
-reason = "Rust has no warning categories: the target plays that part, and a log line per session names the session that is affected."
-test = "crates/claude-agent-rust-sdk/tests/transport.rs::the_shadow_warning_is_logged_again_on_every_session"
+reason = "Rust has no warning categories: the target plays that part (row CT95, R3d, follows Python's once per process per text)."
+rows = ["CT95"]
+test = "crates/claude-agent-rust-sdk/tests/cli_output.rs::the_shadow_warning_is_emitted_once_per_process_for_each_text"
 
 [behavior.status-response-numbers-and-nulls]
 summary = "A fraction, a negative number, or `null` in a number or string field of `get_mcp_status` or `get_context_usage`"
@@ -734,15 +735,49 @@ category = "rust-stricter"
 reason = "Two readers of one output would each miss messages the other took."
 test = "crates/claude-agent-rust-sdk/tests/transport.rs::reading_before_connecting_yields_one_connection_error"
 
-[behavior.message-limit-in-bytes]
-summary = "The size limit of one message from the CLI"
-python = "Counted in characters."
-rust = "Counted in bytes."
-ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:1065-1083"
-anchor = "if length > self._max_buffer_size:"
-category = "deliberate"
-reason = "The limit bounds the memory a line takes, which bytes measure."
-test = "crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::the_limit_counts_bytes_not_characters"
+[behavior.stdout-lone-carriage-return]
+summary = "A lone carriage return in the CLI output"
+python = "Lines end at a line feed only, so `{..}\\r{..}\\n` is one line that fails to parse and ends the session."
+rust = "A line feed, a carriage return and line feed, or a lone carriage return ends a line, as Node's line reader in the TypeScript SDK splits it, so both messages arrive."
+ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:202"
+anchor = 'split("\n")'
+category = "rust-more-robust"
+reason = "The side that keeps the data the CLI wrote decides: rows TR57 (R3b)."
+rows = ["TR57"]
+test = "crates/claude-agent-rust-sdk/tests/cli_output.rs::a_lone_carriage_return_ends_a_message_line"
+
+[behavior.stdout-values-that-are-not-objects]
+summary = "A line of CLI output that is JSON but not an object"
+python = "Skipped: a line that does not start with `{` is dropped with a debug log."
+rust = "An array, a string, a number or a boolean reaches the program as `Message::Unknown` holding it, as the TypeScript SDK delivers it; `null` is skipped, as Python skips it and TypeScript fails on it. `parse_message` itself still refuses a value that is not an object, as Python's does."
+ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:227"
+anchor = 'if not line.startswith("{"):'
+category = "rust-more-robust"
+reason = "The side that keeps the data the CLI wrote decides: rows TR59 and TY7 (R3b)."
+rows = ["TR59", "TY7"]
+test = "crates/claude-agent-rust-sdk/tests/cli_output.rs::a_json_array_line_is_delivered_as_an_unknown_message"
+
+[behavior.stdout-corrupt-line-skipped]
+summary = "A line of CLI output that starts with `{` and does not parse"
+python = "`CLIJSONDecodeError` ends the stream and the session."
+rust = "The line is skipped with a `debug` event holding its first 200 characters, and the session goes on, as the TypeScript SDK logs and skips it."
+ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:234"
+anchor = "raise SDKJSONDecodeError(line, e) from e"
+category = "rust-more-robust"
+reason = "One bad line must not cost the session the frames after it: rows TR60 and TY8 (R3b)."
+rows = ["TR60", "TY8"]
+test = "crates/claude-agent-rust-sdk/tests/cli_output.rs::a_corrupt_line_is_skipped_and_the_session_goes_on"
+
+[behavior.stdout-no-default-limit]
+summary = "The size limit of one message of CLI output"
+python = "1 MiB by default, counted in characters; a longer message ends the stream."
+rust = "No limit by default, as in the TypeScript SDK, so a 3 MiB tool result arrives whole. A `max_buffer_size` the program sets keeps Python's semantics: characters, for a complete line and for one still being read, and an error that ends the stream."
+ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:42"
+anchor = "_DEFAULT_MAX_BUFFER_SIZE = 1024 * 1024"
+category = "rust-more-robust"
+reason = "The side that keeps the data the CLI wrote decides: row TR61 (R3b for the default, R2 for the limit the program sets)."
+rows = ["TR61"]
+test = "crates/claude-agent-rust-sdk/tests/cli_output.rs::without_a_limit_a_three_mebibyte_message_is_delivered_whole"
 
 [behavior.content-block-extra-keys]
 summary = "A key a known content block carries but the SDK does not model, such as the `citations` of a text block"
@@ -826,13 +861,25 @@ test = "crates/claude-agent-rust-sdk/src/lib.rs::sessions::timestamp::tests::a_t
 
 [behavior.process-error-stderr]
 summary = "The error output carried by a process error"
-python = "`ProcessError.stderr` is always the placeholder \"Check stderr output for details\"."
-rust = "`Error::stderr()` holds the last 8 KiB of the error output when it was captured (a `stderr` callback was set), and is `None` otherwise. The text of the error never includes it, so logging the error never logs the CLI error output."
+python = "`ProcessError.stderr` is always the placeholder \"Check stderr output for details\"; the text holds no output of the CLI."
+rust = "The crate always reads the error output, so `Error::stderr()` holds its last 8 KiB with or without a `stderr` callback. The text of the error ends with `. stderr: ` and the last 2,048 characters of that output, redacted as the TypeScript SDK redacts them (bearer and basic credentials, API keys, access tokens, JWTs); when the redaction cannot finish within the backtrack limit of its engine, the text quotes nothing."
 ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:1114-1116"
 anchor = "stderr=\"Check stderr output for details\","
 category = "rust-more-robust"
-reason = "A typed field that promises the error output should hold it; without it a CLI that dies on an authentication error leaves no diagnostic in the error."
-test = "crates/claude-agent-rust-sdk/tests/transport.rs::a_failed_process_keeps_the_last_lines_of_its_captured_error_output"
+reason = "A CLI that dies on an authentication error explains itself in the error, as the TypeScript error does: rows TR75 and TY27 (R3b). The redaction keeps a credential the CLI printed out of the logs that record the error."
+rows = ["TR75", "TY27"]
+test = "crates/claude-agent-rust-sdk/tests/cli_output.rs::without_a_callback_a_failed_process_keeps_and_quotes_its_error_output"
+
+[behavior.stderr-callback-text-as-written]
+summary = "What one call of the `stderr` callback receives"
+python = "One line, right-trimmed; blank lines are skipped."
+rust = "One line as the CLI wrote it, its newline, blank lines and trailing spaces included, so the texts joined give back the whole output, as the TypeScript SDK hands its chunks on."
+ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:877-880"
+anchor = "line = line.rstrip()"
+category = "rust-more-robust"
+reason = "The side that keeps the data the CLI wrote decides: row TR72 (R3b)."
+rows = ["TR72"]
+test = "crates/claude-agent-rust-sdk/tests/cli_output.rs::the_stderr_callback_receives_each_line_with_its_newline"
 
 [behavior.raw-tool-schema-type]
 summary = "A hand-written tool schema whose type is not object"
@@ -844,16 +891,6 @@ category = "rust-more-robust"
 reason = "CLI 2.1.329 drops every tool of a server when one tool lists a schema whose type is not object, and reports the server connected with no error (shown by `tests/e2e/sdk_mcp_tools.rs::a_raw_tool_with_an_empty_schema_is_listed_next_to_the_others`); an error at build time names the tool instead."
 test = "crates/claude-agent-rust-sdk/tests/sdk_mcp.rs::raw_schema_whose_type_is_not_object_is_a_config_error"
 
-[behavior.untested-cli-version]
-summary = "A CLI whose version is not the tested one"
-python = "Runs the CLI bundled in its wheel by default, and warns only when the CLI reports no version, or, with `verbatim_prompts` on, a version older than the one that option needs; never about a version that differs from the tested one."
-rust = "Runs the CLI installed on the machine, and also warns when it reports a version older or newer than `CLI_VERSION`, once per process for each path and version."
-ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:1153-1175"
-anchor = "is too old to report its version"
-category = "rust-more-robust"
-reason = "Without a bundled CLI, the installed one can be any release; an older one exits with an error on an option it does not know, and the warning names the cause."
-test = "crates/claude-agent-rust-sdk/tests/transport.rs::a_cli_older_or_newer_than_the_tested_version_warns_once"
-
 [behavior.no-bundled-cli]
 summary = "Where the CLI comes from when `cli_path` is not set"
 python = "The wheel bundles the CLI of its release for each platform, and `_find_cli` runs that one first, before `PATH` and the known install locations."
@@ -861,7 +898,7 @@ rust = "The crate bundles no CLI and downloads none. It runs the one in the dire
 ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:275"
 anchor = "bundled_cli = self._find_bundled_cli()"
 category = "deliberate"
-reason = "A crate cannot carry the CLI: the binary is about 380 MB per platform (2.1.329 on Linux x86-64) and crates.io refuses packages over 10 MB, and a build script that downloads it would run Anthropic's binary distribution from every build. The reserved directory keeps the lookup order of a bundled CLI for whoever installs one there, and the version warning names any release other than the tested one. An opt-in installer is described in `tasks/parity-audit-2-decisions.md`."
+reason = "A crate cannot carry the CLI: the binary is about 380 MB per platform (2.1.329 on Linux x86-64) and crates.io refuses packages over 10 MB, and a build script that downloads it would run Anthropic's binary distribution from every build. The reserved directory keeps the lookup order of a bundled CLI for whoever installs one there. An opt-in installer is described in `tasks/parity-audit-2-decisions.md`."
 test = "crates/claude-agent-rust-sdk/src/lib.rs::cli::tests::managed_install_directory_takes_precedence_over_path"
 
 [behavior.lone-surrogate-escape]
@@ -891,7 +928,7 @@ rust = "Read whole up to 512 levels. A deeper line is read too: each array or ob
 ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:232"
 anchor = "data: dict[str, Any] = json.loads(line)"
 category = "deliberate"
-reason = "Parsing, cloning, and dropping a `serde_json::Value` recurse once per level; 512 levels fit in the 2 MiB stack of a tokio worker thread even in a debug build, where about 700 levels of parsing overflow it. A deeper line is first scanned once, without recursing, and each array or object that opens at depth 512 is replaced by the string of its text, so no depth can overflow the stack or end the session."
+reason = "R3b: the line arrives with the rest of its data kept, as TypeScript reads it whole (row TR65); R4: the levels past 512 are kept as their JSON text, a representation the language imposes, since parsing, cloning, and dropping a `serde_json::Value` recurse once per level and 512 levels fit in the 2 MiB stack of a tokio worker thread even in a debug build, where about 700 levels of parsing overflow it. A deeper line is first scanned once, without recursing, so no depth can overflow the stack or end the session."
 test = "crates/claude-agent-rust-sdk/src/lib.rs::transport::framing::tests::nesting_up_to_the_limit_is_read_whole_and_deeper_keeps_the_rest_of_the_line"
 
 [behavior.store-declaration-for-continue]
@@ -2428,21 +2465,35 @@ category = "typescript-differs"
 reason = "A control error answer: TypeScript throws a plain `Error`, Python and Rust raise their control error. Row TY33 is out of score (R4): error types."
 rows = ["TY33"]
 
-[observed.ts-stderr-chunks-stderr-0-line]
+[observed.stderr-text-as-written-stderr-0-line]
 case = "every-other-cli-option"
 location = "journal stderr[0] /line"
 python = '"Loading plugins"'
-rust = '"Loading plugins"'
+rust = '"Loading plugins\n"'
 typescript = '"Loading plugins\nwarning: plugin x is outdated  \n\n"'
-category = "typescript-differs"
-reason = "The stderr callback: TypeScript hands each chunk as read (several lines, trailing spaces and blank lines kept), Python and Rust one trimmed line per call. Row TR72 (R3b) is a gap: US-106 moves Rust to the chunk as read and rewrites this entry."
+category = "rust-more-robust"
+ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:877-880"
+anchor = "line = line.rstrip()"
+reason = "The stderr callback: Rust hands each line as the CLI wrote it, newline, trailing spaces and blank lines kept, so its texts joined equal the chunk TypeScript hands on as read (whose boundaries follow the reads); Python hands one trimmed line per call and skips blank lines. Row TR72 (R3b)."
 rows = ["TR72"]
 
-[observed.ts-stderr-chunks-stderr-1]
+[observed.stderr-text-as-written-stderr-1-line]
 case = "every-other-cli-option"
-location = "journal stderr[1]"
-python = '{"line":"warning: plugin x is outdated"}'
-rust = '{"line":"warning: plugin x is outdated"}'
-category = "typescript-differs"
-reason = "The stderr callback: TypeScript hands each chunk as read (several lines, trailing spaces and blank lines kept), Python and Rust one trimmed line per call. Row TR72 (R3b) is a gap: US-106 moves Rust to the chunk as read and rewrites this entry."
+location = "journal stderr[1] /line"
+python = '"warning: plugin x is outdated"'
+rust = '"warning: plugin x is outdated  \n"'
+category = "rust-more-robust"
+ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:877-880"
+anchor = "line = line.rstrip()"
+reason = "The stderr callback: Rust hands each line as the CLI wrote it, newline, trailing spaces and blank lines kept, so its texts joined equal the chunk TypeScript hands on as read (whose boundaries follow the reads); Python hands one trimmed line per call and skips blank lines. Row TR72 (R3b)."
+rows = ["TR72"]
+
+[observed.stderr-text-as-written-stderr-2]
+case = "every-other-cli-option"
+location = "journal stderr[2]"
+rust = '{"line":"\n"}'
+category = "rust-more-robust"
+ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:877-880"
+anchor = "line = line.rstrip()"
+reason = "The stderr callback: Rust hands each line as the CLI wrote it, newline, trailing spaces and blank lines kept, so its texts joined equal the chunk TypeScript hands on as read (whose boundaries follow the reads); Python hands one trimmed line per call and skips blank lines. Row TR72 (R3b)."
 rows = ["TR72"]

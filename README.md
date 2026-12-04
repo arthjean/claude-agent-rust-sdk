@@ -26,7 +26,8 @@ differences found but not yet classified.
 - Rust 1.88 or newer, with tokio as the async runtime.
 - The Claude Code CLI installed on the machine that runs your program. The
   crate does not bundle it. Version 2.0.0 is the minimum; the crate is tested
-  against 2.1.335 and logs a warning when the CLI reports another version.
+  against 2.1.335. It logs its warnings through `tracing`, and prints them
+  to standard error when no global default subscriber is set.
   To run a fixed release instead of one that updates itself, set `cli_path`,
   or place the executable in the directory the crate reserves for it and
   searches before `PATH`: `~/.local/share/claude-agent-rust-sdk/cli`

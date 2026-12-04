@@ -45,7 +45,7 @@ pub const CLI_COPIES: [Pinned; 13] = [
     },
     Pinned {
         file: "README.md",
-        template: "against {cli} and logs a warning",
+        template: "against {cli}. It logs its warnings",
     },
     Pinned {
         file: ".github/workflows/e2e.yml",

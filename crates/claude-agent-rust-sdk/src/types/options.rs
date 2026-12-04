@@ -90,9 +90,22 @@ pub struct ClaudeAgentOptions {
     /// value must be inline JSON, the base the sandbox is merged into; when
     /// it is set, the entry is ignored.
     pub extra_args: IndexMap<String, Option<String>>,
-    /// Maximum number of bytes buffered for one message of CLI output.
+    /// Maximum number of characters of one message of CLI output, counted
+    /// for a complete line and for one still being read; a longer message
+    /// ends the stream with [`ErrorKind::JsonDecode`](crate::ErrorKind::JsonDecode),
+    /// as in the Python SDK. When unset, a message of CLI output has no
+    /// limit, as in the TypeScript SDK, while a line of CLI error output
+    /// without a newline is still delivered once it reaches 1 MiB
+    /// (1,048,576 characters); when set, that line is delivered once it
+    /// passes this many characters.
     pub max_buffer_size: Option<usize>,
-    /// Callback that receives each line of CLI error output.
+    /// Callback that receives the CLI's error output, line by line as the
+    /// CLI wrote it (see [`StderrCallback`]).
+    ///
+    /// The crate always reads the CLI's error output: the CLI never holds
+    /// the terminal of the program. Without a callback the text is shown on
+    /// the program's own standard error as it is read. Either way the last
+    /// 8 KiB are kept for [`Error::stderr`](crate::Error::stderr).
     pub stderr: Option<StderrCallback>,
     /// Permission handler for tool calls that would otherwise prompt the
     /// user. It does not run for calls that `allowed_tools`, the permission
@@ -381,8 +394,11 @@ impl ClaudeAgentOptions {
     /// as allowing the whole `Skill` tool. The warning is advisory:
     /// shadowing can be intentional.
     ///
-    /// Each connect logs this text once the options pass validation, at
-    /// the `warn` level under the target
+    /// The first connect in the process that gives this text logs it,
+    /// once the options pass validation, as Python's `warnings.warn` shows
+    /// one text once per process; it is also written to the standard error
+    /// of the program when no global default `tracing` subscriber is set.
+    /// It is logged at the `warn` level under the target
     /// `claude_agent_rust_sdk::can_use_tool_shadowed` with the field
     /// `code = "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED"`, so a `tracing` filter
     /// such as `claude_agent_rust_sdk::can_use_tool_shadowed=off` drops it
@@ -585,9 +601,11 @@ impl ClaudeAgentOptionsBuilder {
         some settings: String;
         /// Sets the additional directories the agent can access.
         list add_dirs: PathBuf;
-        /// Sets the maximum number of bytes buffered for one message.
+        /// Sets the maximum number of characters of one message; see
+        /// [`ClaudeAgentOptions::max_buffer_size`].
         value max_buffer_size: usize;
-        /// Sets the callback that receives each line of CLI error output.
+        /// Sets the callback that receives the CLI's error output; see
+        /// [`ClaudeAgentOptions::stderr`].
         some stderr: StderrCallback;
         /// Sets the tool-permission callback. A session started with it
         /// passes `--permission-prompt-tool stdio` to the CLI; the field

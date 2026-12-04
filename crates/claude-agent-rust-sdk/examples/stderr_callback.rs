@@ -1,7 +1,9 @@
 //! Capturing the error output of the CLI with a callback.
 //!
-//! The callback receives each line the CLI writes to its error output:
-//! warnings and errors. A clean run usually writes nothing. For the
+//! The callback receives the CLI's error output (warnings and errors) one
+//! line at a time, as written: newline and trailing spaces included, so
+//! the example trims each piece before it tests and keeps it. A clean run
+//! usually writes nothing. For the
 //! verbose debug log of the CLI, pass `.extra_arg("debug-file", Some(path))`
 //! and read that file instead.
 //!
@@ -18,7 +20,11 @@ async fn main() -> Result<(), Error> {
 
     let callback = {
         let stderr_lines = Arc::clone(&stderr_lines);
-        StderrCallback::from_sync(move |line| {
+        StderrCallback::from_sync(move |text| {
+            let line = text.trim();
+            if line.is_empty() {
+                return;
+            }
             if line.contains("[ERROR]") {
                 println!("Error detected: {line}");
             }

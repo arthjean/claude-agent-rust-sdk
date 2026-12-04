@@ -505,28 +505,6 @@ async fn blank_and_non_json_lines_are_skipped_and_split_messages_reassembled() {
 }
 
 #[tokio::test]
-async fn a_corrupt_line_yields_a_decode_error_and_ends_the_stream() {
-    let fake = Fake::new(json!({
-        "init": false,
-        "steps": [
-            {"emit": {"type": "first"}},
-            {"emit_raw": "{\"type\": \"assistant\", broken\n"},
-            {"emit": {"type": "never seen"}},
-            {"exit": 0},
-        ],
-    }));
-    let transport = SubprocessTransport::new(fake.build());
-    transport.connect().await.unwrap();
-    let items = collect(transport.read_messages()).await;
-    assert_eq!(items.len(), 2);
-    assert_eq!(items[0].as_ref().unwrap()["type"], "first");
-    let error = items[1].as_ref().unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::JsonDecode);
-    assert_eq!(error.line(), Some("{\"type\": \"assistant\", broken"));
-    transport.close().await.unwrap();
-}
-
-#[tokio::test]
 async fn an_oversize_message_yields_a_decode_error_and_ends_the_stream() {
     let fake = Fake::new(json!({
         "init": false,
@@ -624,43 +602,6 @@ async fn concurrent_writes_are_serialized() {
 }
 
 #[tokio::test]
-async fn the_stderr_callback_receives_each_non_empty_line_trimmed() {
-    let received = Arc::new(Mutex::new(Vec::<String>::new()));
-    let sink = Arc::clone(&received);
-    let callback = StderrCallback::from_sync(move |line| {
-        let first = {
-            let mut lines = sink.lock().unwrap();
-            lines.push(line.to_owned());
-            lines.len() == 1
-        };
-        assert!(!first, "the first call fails");
-    });
-    let fake = Fake::new(json!({
-        "steps": [
-            {"stderr": "first line  \n\n   \nsecond "},
-            {"stderr": "half\nlast line without newline"},
-            {"wait_for_eof": true},
-        ],
-    }));
-    let transport = SubprocessTransport::new(fake.options().stderr(callback).build().unwrap());
-    transport.connect().await.unwrap();
-
-    let deadline = tokio::time::Instant::now() + common::STEP_LIMIT;
-    while received.lock().unwrap().len() < 2 {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "stderr lines never arrived"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    transport.close().await.unwrap();
-    assert_eq!(
-        *received.lock().unwrap(),
-        ["first line", "second half", "last line without newline"]
-    );
-}
-
-#[tokio::test]
 async fn a_cli_too_old_to_report_its_version_warns_once() {
     let (warnings, _guard) = Warnings::install();
     let init = json!({"type": "system", "subtype": "init"});
@@ -697,54 +638,6 @@ async fn the_tested_cli_version_does_not_warn() {
         version_warnings(claude_agent_rust_sdk::CLI_VERSION).await,
         Vec::<String>::new()
     );
-}
-
-#[tokio::test]
-async fn a_cli_older_or_newer_than_the_tested_version_warns_once() {
-    let older = version_warnings("2.0.20").await;
-    assert_eq!(older.len(), 1, "{older:?}");
-    assert!(
-        older[0].starts_with("Claude Code 2.0.20 at ")
-            && older[0].contains(&format!(
-                "is older than {}",
-                claude_agent_rust_sdk::CLI_VERSION
-            )),
-        "{}",
-        older[0]
-    );
-    assert!(older[0].contains("Update Claude Code"), "{}", older[0]);
-    assert!(
-        !older
-            .iter()
-            .any(|message| message.contains("verbatim_prompts")),
-        "verbatim_prompts is off, so its warning is not logged"
-    );
-
-    let newer = version_warnings("99.99.99").await;
-    assert_eq!(newer.len(), 1, "{newer:?}");
-    assert!(
-        newer[0].contains(&format!(
-            "is newer than {}",
-            claude_agent_rust_sdk::CLI_VERSION
-        )),
-        "{}",
-        newer[0]
-    );
-}
-
-#[tokio::test]
-async fn an_untested_cli_warns_once_per_process_not_once_per_session() {
-    let (warnings, _guard) = Warnings::install();
-    for _ in 0..3 {
-        let fake = Fake::new(json!({"claude_code_version": "99.0.1", "steps": [{"exit": 0}]}));
-        let transport = SubprocessTransport::new(fake.build());
-        transport.connect().await.unwrap();
-        collect(transport.read_messages()).await;
-        transport.close().await.unwrap();
-    }
-    let messages = warnings.about_the_cli_version();
-    assert_eq!(messages.len(), 1, "{messages:?}");
-    assert!(messages[0].contains("99.0.1"), "{}", messages[0]);
 }
 
 #[tokio::test]
@@ -1091,50 +984,6 @@ fn the_process_gets_no_console_window_even_when_its_parent_has_one() {
     assert!(stdout.contains("console-window=false"), "{stdout}");
 }
 
-const STDERR_HOST_VARIABLE: &str = "CLAUDE_AGENT_RUST_SDK_TEST_STDERR_HOST_SCENARIO";
-const STDERR_MARKER: &str = "inherited-stderr-marker-5c1e";
-
-#[test]
-fn host_process_for_the_inherited_stderr_test() {
-    let Some(scenario) = std::env::var_os(STDERR_HOST_VARIABLE) else {
-        return;
-    };
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    runtime.block_on(async {
-        let options = common::options_for(std::path::Path::new(&scenario))
-            .build()
-            .unwrap();
-        let transport = SubprocessTransport::new(options);
-        transport.connect().await.unwrap();
-        collect(transport.read_messages()).await;
-        transport.close().await.unwrap();
-    });
-}
-
-#[test]
-fn without_a_callback_the_error_output_is_inherited_not_piped() {
-    let fake = Fake::new(json!({
-        "steps": [{"stderr": format!("{STDERR_MARKER}\n")}, {"exit": 0}],
-    }));
-    let mut host = std::process::Command::new(std::env::current_exe().unwrap());
-    host.args([
-        "host_process_for_the_inherited_stderr_test",
-        "--exact",
-        "--nocapture",
-        "--test-threads=1",
-    ]);
-    host.env(STDERR_HOST_VARIABLE, &fake.scenario);
-    let output = host.output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains(STDERR_MARKER),
-        "the marker did not reach the inherited error output: {output:?}"
-    );
-}
-
 const SHADOWED_WARNING: &str = "can_use_tool will not be invoked for";
 
 fn with_permission_callback(builder: ClaudeAgentOptionsBuilder) -> ClaudeAgentOptionsBuilder {
@@ -1198,7 +1047,7 @@ async fn the_shadow_warning_has_its_own_target_and_code_so_it_can_be_filtered_al
     let (warnings, _guard) = Warnings::install();
     let fake = Fake::new(json!({"auto_reply": true, "steps": []}));
     let options = with_permission_callback(fake.options())
-        .allowed_tools(["Read"])
+        .allowed_tools(["Grep"])
         .build()
         .unwrap();
     let client = ClaudeSdkClient::new(options);
@@ -1238,25 +1087,6 @@ async fn options_that_fail_validation_at_connect_do_not_warn_first() {
         "{error}"
     );
     assert_eq!(shadowed_warnings(&warnings), Vec::<String>::new());
-}
-
-#[tokio::test]
-async fn the_shadow_warning_is_logged_again_on_every_session() {
-    let (warnings, _guard) = Warnings::install();
-    let fake = Fake::new(json!({"auto_reply": true, "steps": []}));
-    let options = with_permission_callback(fake.options())
-        .allowed_tools(["Read"])
-        .build()
-        .unwrap();
-    for _ in 0..2 {
-        let client = ClaudeSdkClient::new(options.clone());
-        client.connect().await.unwrap();
-        client.disconnect().await.unwrap();
-    }
-
-    let messages = shadowed_warnings(&warnings);
-    assert_eq!(messages.len(), 2, "{messages:?}");
-    assert_eq!(messages[0], messages[1]);
 }
 
 #[tokio::test]
@@ -1474,30 +1304,6 @@ async fn a_lone_surrogate_escape_from_the_cli_does_not_end_the_session() {
 }
 
 #[tokio::test]
-async fn a_failed_process_keeps_the_last_lines_of_its_captured_error_output() {
-    let fake = Fake::new(json!({
-        "steps": [
-            {"stderr": "Starting\n"},
-            {"stderr": "Error: invalid API key\n"},
-            {"exit": 1},
-        ],
-    }));
-    let callback = StderrCallback::new(async |_line: String| {});
-    let transport = SubprocessTransport::new(fake.options().stderr(callback).build().unwrap());
-    transport.connect().await.unwrap();
-    let items = collect(transport.read_messages()).await;
-    let error = items.last().unwrap().as_ref().unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Process);
-    assert_eq!(error.stderr(), Some("Starting\nError: invalid API key"));
-    assert_eq!(
-        error.to_string(),
-        "Command failed with exit code 1 (exit code: 1)",
-        "the error output stays out of the text, so a log never holds it"
-    );
-    transport.close().await.unwrap();
-}
-
-#[tokio::test]
 async fn invalid_utf8_from_the_cli_is_replaced_and_does_not_end_the_session() {
     let bad_line: Vec<u8> = vec![
         123, 34, 116, 121, 112, 101, 34, 58, 34, 97, 115, 115, 105, 115, 116, 97, 110, 116, 34, 44,
@@ -1654,6 +1460,6 @@ async fn a_stderr_line_that_is_not_utf8_reaches_the_callback_with_replacement_ch
     transport.close().await.unwrap();
     assert_eq!(
         *received.lock().unwrap(),
-        ["bad \u{fffd} byte", "next line"]
+        ["bad \u{fffd} byte\n", "next line\n"]
     );
 }

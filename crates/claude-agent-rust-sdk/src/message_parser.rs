@@ -74,6 +74,19 @@ pub fn parse_message(data: Value) -> Result<Message, Error> {
     }
 }
 
+/// Turns one frame of a live session into a message. A JSON value that is
+/// not an object, such as an array, a string or a number, is a
+/// [`Message::Unknown`] holding it, as the TypeScript SDK hands such a value
+/// to the program; [`parse_message`] itself still refuses it, as Python's
+/// does.
+pub(crate) fn parse_frame(data: Value) -> Result<Message, Error> {
+    if data.is_object() {
+        parse_message(data)
+    } else {
+        Ok(Message::Unknown(data))
+    }
+}
+
 fn parse(data: &Value) -> Parsed<Option<Message>> {
     let Some(object) = data.as_object() else {
         return Err(format!(

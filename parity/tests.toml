@@ -161,7 +161,7 @@ upstream-repository = "Checks files of the upstream repository itself."
 "TestErrorTypes::test_base_error" = { rust = ["crates/claude-agent-rust-sdk/tests/errors.rs::every_kind_can_be_built_and_displays_its_message", "crates/claude-agent-rust-sdk/tests/errors.rs::error_is_send_sync_and_static"], note = "Rust has one Error type with a kind instead of a base class." }
 "TestErrorTypes::test_cli_not_found_error" = { rust = "crates/claude-agent-rust-sdk/tests/errors.rs::cli_not_found_error" }
 "TestErrorTypes::test_connection_error" = { rust = "crates/claude-agent-rust-sdk/tests/errors.rs::connection_error" }
-"TestErrorTypes::test_process_error" = { rust = "crates/claude-agent-rust-sdk/tests/errors.rs::process_error_with_exit_code_and_stderr", note = "Upstream asserts that the error output appears in the text; the Rust test asserts it is held by `Error::stderr` and left out of the text, the difference the module docs of src/error.rs state." }
+"TestErrorTypes::test_process_error" = { rust = "crates/claude-agent-rust-sdk/tests/errors.rs::process_error_with_exit_code_and_stderr", note = "Upstream asserts that the error output appears in the text; the Rust text ends with it too, after `. stderr: ` and redacted, as the TypeScript error does." }
 "TestErrorTypes::test_result_error_carries_payload" = { rust = "crates/claude-agent-rust-sdk/tests/errors.rs::result_error_carries_payload" }
 "TestErrorTypes::test_result_error_tolerates_missing_or_malformed_fields" = { rust = "crates/claude-agent-rust-sdk/tests/errors.rs::result_error_tolerates_missing_or_malformed_fields" }
 "TestErrorTypes::test_result_error_normalizes_errors_like_the_message_text" = { rust = "crates/claude-agent-rust-sdk/tests/errors.rs::result_error_normalizes_errors_like_the_message_text" }
@@ -352,7 +352,7 @@ upstream-repository = "Checks files of the upstream repository itself."
 "TestWarnIfCanUseToolShadowed::test_no_warning_without_callback" = { rust = "crates/claude-agent-rust-sdk/tests/options.rs::shadow_warning_requires_a_callback" }
 "TestWarnIfCanUseToolShadowed::test_warns_when_callback_set_with_wildcard_specifier" = { rust = "crates/claude-agent-rust-sdk/tests/options.rs::shadow_warning_for_whole_tool_entries" }
 "TestWarnIfCanUseToolShadowed::test_no_warning_for_accept_edits_with_specifier_entries" = { rust = "crates/claude-agent-rust-sdk/tests/options.rs::shadow_warning_is_silent_for_accept_edits_with_specifier_entries" }
-"TestWarnIfCanUseToolShadowed::test_repeat_shadowed_configs_dedupe_under_default_filter" = { excluded = "python-warnings" }
+"TestWarnIfCanUseToolShadowed::test_repeat_shadowed_configs_dedupe_under_default_filter" = { rust = "crates/claude-agent-rust-sdk/tests/cli_output.rs::the_shadow_warning_is_emitted_once_per_process_for_each_text" }
 "TestWarnIfCanUseToolShadowed::test_warning_is_ignorable_via_filterwarnings" = { excluded = "python-warnings" }
 "TestConstructionIsSilent::test_constructing_shadowed_options_emits_no_warning" = { rust = "crates/claude-agent-rust-sdk/tests/transport.rs::building_options_with_a_shadowed_permission_callback_is_silent" }
 "TestConstructionIsSilent::test_replace_on_shadowed_options_emits_no_warning" = { rust = ["crates/claude-agent-rust-sdk/tests/transport.rs::connect_warns_once_when_the_permission_callback_is_shadowed", "crates/claude-agent-rust-sdk/tests/transport.rs::building_options_with_a_shadowed_permission_callback_is_silent"], note = "Upstream copies the options with dataclasses.replace at connect; Rust shows that building and connecting warn exactly once, so no copy warns again." }
@@ -935,7 +935,7 @@ upstream-repository = "Checks files of the upstream repository itself."
 "TestSubprocessBuffering::test_multiple_newlines_between_objects" = { rust = "crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::multiple_newlines_between_objects" }
 "TestSubprocessBuffering::test_split_json_across_multiple_reads" = { rust = "crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::json_split_across_multiple_reads" }
 "TestSubprocessBuffering::test_large_minified_json" = { rust = "crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::large_minified_json_split_into_64_kib_chunks" }
-"TestSubprocessBuffering::test_buffer_size_exceeded" = { rust = "crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::pending_message_over_the_limit_is_an_error_and_stops_the_stream" }
+"TestSubprocessBuffering::test_buffer_size_exceeded" = { rust = ["crates/claude-agent-rust-sdk/tests/cli_output.rs::a_line_over_the_set_limit_ends_the_stream_with_a_decode_error", "crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::pending_message_over_the_limit_is_an_error_and_stops_the_stream"], note = "Rust has no limit unless max_buffer_size is set (behavior.stdout-no-default-limit); the tests set it, and an oversize line then ends the stream as upstream's does." }
 "TestSubprocessBuffering::test_buffer_size_option" = { rust = "crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::buffer_size_option_is_honored" }
 "TestSubprocessBuffering::test_mixed_complete_and_split_json" = { rust = "crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::mixed_complete_and_split_json" }
 "TestSubprocessBuffering::test_non_json_debug_lines_skipped" = { rust = "crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::non_json_lines_are_skipped_even_when_interleaved" }
@@ -943,8 +943,8 @@ upstream-repository = "Checks files of the upstream repository itself."
 "TestSubprocessBuffering::test_whitespace_at_chunk_boundary_preserved" = { rust = ["crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::whitespace_at_a_chunk_boundary_is_preserved", "crates/claude-agent-rust-sdk/src/lib.rs::transport::framing::tests::whitespace_at_a_chunk_boundary_is_preserved"] }
 "TestSubprocessBuffering::test_whitespace_preserved_across_realistic_64kib_chunking" = { rust = "crates/claude-agent-rust-sdk/tests/transport.rs::a_run_of_spaces_spanning_several_reads_is_delivered_intact" }
 "TestSubprocessBuffering::test_complete_oversized_line_still_raises" = { rust = "crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::complete_oversized_line_still_raises" }
-"TestSubprocessBuffering::test_malformed_complete_line_raises" = { rust = "crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::malformed_complete_line_raises_and_stops" }
-"TestSubprocessBuffering::test_non_json_line_still_skipped" = { rust = ["crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::non_json_lines_are_skipped_even_when_interleaved", "crates/claude-agent-rust-sdk/src/lib.rs::transport::framing::tests::blank_and_non_json_lines_carry_no_message"] }
+"TestSubprocessBuffering::test_malformed_complete_line_raises" = { rust = ["crates/claude-agent-rust-sdk/tests/cli_output.rs::a_corrupt_line_is_skipped_and_the_session_goes_on", "crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::a_malformed_complete_line_is_skipped_and_the_stream_goes_on"], note = "Upstream raises and ends the stream; Rust skips the line and goes on, as the TypeScript SDK does (behavior.stdout-corrupt-line-skipped)." }
+"TestSubprocessBuffering::test_non_json_line_still_skipped" = { rust = ["crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::non_json_lines_are_skipped_even_when_interleaved", "crates/claude-agent-rust-sdk/src/lib.rs::transport::framing::tests::blank_null_and_non_json_lines_carry_no_message"] }
 "TestSubprocessBuffering::test_final_message_without_trailing_newline_is_yielded" = { rust = "crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::final_message_without_trailing_newline_is_yielded" }
 "TestSubprocessBuffering::test_truncated_final_line_is_dropped_not_raised" = { rust = "crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::truncated_final_line_is_dropped_not_raised" }
 
@@ -1138,7 +1138,7 @@ upstream-repository = "Checks files of the upstream repository itself."
 "TestSubprocessCLITransport::test_build_command_always_uses_streaming" = { rust = "crates/claude-agent-rust-sdk/tests/command.rs::basic_command_starts_and_ends_with_the_stream_json_flags" }
 "TestSubprocessCLITransport::test_build_command_large_agents_work" = { rust = "crates/claude-agent-rust-sdk/tests/command.rs::agents_and_the_prompt_never_appear_in_the_arguments" }
 "TestSubprocessCLITransport::test_cli_too_old_to_report_its_version_warns_once" = { rust = "crates/claude-agent-rust-sdk/tests/transport.rs::a_cli_too_old_to_report_its_version_warns_once" }
-"TestSubprocessCLITransport::test_supported_cli_version_does_not_warn" = { rust = "crates/claude-agent-rust-sdk/tests/transport.rs::the_tested_cli_version_does_not_warn", note = "Rust warns for any version other than CLI_VERSION (see behavior.untested-cli-version), so only the tested version is silent." }
+"TestSubprocessCLITransport::test_supported_cli_version_does_not_warn" = { rust = ["crates/claude-agent-rust-sdk/tests/cli_output.rs::a_cli_version_other_than_the_tested_one_logs_no_warning", "crates/claude-agent-rust-sdk/tests/transport.rs::the_tested_cli_version_does_not_warn"] }
 "TestSubprocessCLITransport::test_version_warning_can_be_skipped" = { rust = "crates/claude-agent-rust-sdk/tests/discovery.rs::the_process_environment_drives_discovery_and_the_version_check_switch" }
 "TestSubprocessCLITransport::test_stderr_callback_raise_does_not_terminate_loop" = { rust = "crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::stderr_callback_panic_does_not_stop_the_loop" }
 "TestSubprocessCLITransport::test_stderr_line_split_across_chunks_is_reassembled" = { rust = "crates/claude-agent-rust-sdk/src/lib.rs::transport::subprocess::tests::stderr_line_split_across_chunks_is_reassembled" }
@@ -1278,7 +1278,7 @@ upstream-repository = "Checks files of the upstream repository itself."
 "TestClaudeSDKClient::test_option_is_captured_at_connect" = { excluded = "python-aliasing", note = "The client owns its options and gives no mutable access to them, so they cannot be toggled during a session." }
 "TestOlderCliWarning::test_warns_when_cli_predates_client_composed" = { rust = "crates/claude-agent-rust-sdk/tests/transport.rs::verbatim_prompts_warns_on_a_cli_that_ignores_it" }
 "TestOlderCliWarning::test_no_warning_when_cli_supports_client_composed" = { rust = "crates/claude-agent-rust-sdk/tests/transport.rs::verbatim_prompts_warns_on_a_cli_that_ignores_it" }
-"TestOlderCliWarning::test_no_warning_when_option_is_off" = { rust = "crates/claude-agent-rust-sdk/tests/transport.rs::a_cli_older_or_newer_than_the_tested_version_warns_once" }
+"TestOlderCliWarning::test_no_warning_when_option_is_off" = { rust = "crates/claude-agent-rust-sdk/tests/cli_output.rs::a_cli_version_other_than_the_tested_one_logs_no_warning" }
 
 # End-to-end tests under `e2e-tests/`, against the real CLI. Their Rust
 # counterparts are `#[ignore]`d and run by `cargo xtask e2e` in

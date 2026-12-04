@@ -763,9 +763,8 @@ pub enum McpServersDelivery {
     /// connection with an [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported)
     /// error that names [`Argv`](Self::Argv); one older than 2.1.261 exits
     /// on `--await-initialize`, and its [`ErrorKind::Process`](crate::ErrorKind::Process)
-    /// error names [`Argv`](Self::Argv) too when a
-    /// [`stderr`](crate::ClaudeAgentOptions::stderr) callback captured the
-    /// CLI's `unknown option` line. When the
+    /// error names [`Argv`](Self::Argv) too, read from the CLI's
+    /// `unknown option` line, which the crate always captures. When the
     /// CLI answers that it did not apply the servers, the session proceeds
     /// and a warning names them.
     #[default]
@@ -1123,7 +1122,15 @@ impl ThinkingConfig {
 
 type StderrCallbackFn = dyn Fn(String) -> BoxFuture<'static, ()> + Send + Sync;
 
-/// Callback that receives each line the CLI writes to its error output.
+/// Callback that receives the text the CLI writes to its error output.
+///
+/// Each call receives one line as the CLI wrote it, its newline (`\n` or
+/// `\r\n`), blank lines and trailing spaces included, so the texts of all
+/// calls joined give back the whole output, as the TypeScript SDK hands it
+/// on; a byte sequence that is not UTF-8 becomes U+FFFD. A line without a
+/// newline is delivered when the output ends, or once it passes the limit
+/// of [`ClaudeAgentOptions::max_buffer_size`](crate::ClaudeAgentOptions::max_buffer_size)
+/// (1 MiB by default). Trim the text before printing it line by line.
 ///
 /// Any async closure converts into this type; use
 /// [`StderrCallback::from_sync`] for a plain closure.
@@ -1131,8 +1138,8 @@ type StderrCallbackFn = dyn Fn(String) -> BoxFuture<'static, ()> + Send + Sync;
 /// ```
 /// use claude_agent_rust_sdk::StderrCallback;
 ///
-/// let from_async = StderrCallback::new(async |line: String| eprintln!("{line}"));
-/// let from_sync = StderrCallback::from_sync(|line| eprintln!("{line}"));
+/// let from_async = StderrCallback::new(async |text: String| eprint!("{text}"));
+/// let from_sync = StderrCallback::from_sync(|text| eprintln!("{}", text.trim_end()));
 /// # let _ = (from_async, from_sync);
 /// ```
 #[derive(Clone)]

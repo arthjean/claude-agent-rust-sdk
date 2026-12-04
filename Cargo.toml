@@ -17,6 +17,7 @@ authors = ["Arthur Jean"]
 repository = "https://github.com/arthjean/claude-agent-rust-sdk"
 
 [workspace.dependencies]
+fancy-regex = { version = "0.20.2", default-features = false, features = ["std", "perf"] }
 futures-core = "0.3.31"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 indexmap = { version = "2.13", features = ["serde"] }

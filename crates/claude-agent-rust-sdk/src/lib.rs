@@ -129,9 +129,13 @@
 //! The crate does not bundle the CLI: it runs the `claude` executable
 //! already installed on the machine (see [`cli::find_cli`]), with the
 //! credentials of the person running the program. It is tested against CLI
-//! 2.1.335 ([`CLI_VERSION`]), warns when the installed CLI reports another
-//! version, and warns that it may not work when it is older than
-//! 2.0.0 ([`MINIMUM_CLI_VERSION`]).
+//! 2.1.335 ([`CLI_VERSION`]) and warns, as the Python SDK does, only when
+//! the CLI is too old for `verbatim_prompts`, or too old to report its
+//! version, which means older than
+//! 2.0.0 ([`MINIMUM_CLI_VERSION`]). Its warnings
+//! go through `tracing`, and also to the program's standard error when no
+//! global default `tracing` subscriber is set, as Python's warnings reach a
+//! program that configured no logging.
 //!
 //! The crate labels each session `CLAUDE_CODE_ENTRYPOINT=sdk-cli`, the label
 //! the CLI gives itself when it runs under an SDK that sets none, where the
@@ -230,6 +234,7 @@ mod test_capture;
 pub mod testing;
 pub mod transport;
 pub mod types;
+mod warning;
 
 pub use futures_core;
 pub use indexmap;

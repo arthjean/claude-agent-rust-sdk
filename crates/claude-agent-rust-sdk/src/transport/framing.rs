@@ -27,59 +27,90 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::error::{Error, Result};
+use crate::error::Error;
 
 const LINE_FEED: u8 = b'\n';
+const CARRIAGE_RETURN: u8 = b'\r';
 const SKIPPED_LINE_PREVIEW_CHARS: usize = 200;
 
 /// Deepest nesting of arrays and objects a line may have.
 pub(crate) const MAX_NESTING_DEPTH: usize = 512;
 const REPLACEMENT_ESCAPE: &str = "\\uFFFD";
 
+/// Splits the CLI output into lines as Node's line reader does, the reader
+/// of the TypeScript SDK: a line feed, a carriage return and line feed, or
+/// a lone carriage return each end a line. A carriage return that ends a
+/// read is a line end at once; a line feed that opens the next read is then
+/// the second half of that pair, not an empty line.
 #[derive(Debug, Default)]
 pub(crate) struct LineFramer {
     pending: Vec<u8>,
+    after_carriage_return: bool,
 }
 
 impl LineFramer {
     pub(crate) fn push(&mut self, chunk: &[u8]) -> Vec<Vec<u8>> {
-        let Some(last_break) = chunk.iter().rposition(|byte| *byte == LINE_FEED) else {
-            self.pending.extend_from_slice(chunk);
-            return Vec::new();
-        };
-        let (complete, tail) = chunk.split_at(last_break);
-        let mut buffered = std::mem::take(&mut self.pending);
-        buffered.extend_from_slice(complete);
-        self.pending.extend_from_slice(&tail[1..]);
-        buffered
-            .split(|byte| *byte == LINE_FEED)
-            .map(<[u8]>::to_vec)
-            .collect()
+        let mut lines = Vec::new();
+        for &byte in chunk {
+            let after_carriage_return = std::mem::take(&mut self.after_carriage_return);
+            match byte {
+                LINE_FEED if after_carriage_return => {}
+                LINE_FEED => lines.push(std::mem::take(&mut self.pending)),
+                CARRIAGE_RETURN => {
+                    lines.push(std::mem::take(&mut self.pending));
+                    self.after_carriage_return = true;
+                }
+                _ => self.pending.push(byte),
+            }
+        }
+        lines
     }
 
-    pub(crate) fn pending_len(&self) -> usize {
-        self.pending.len()
+    /// The characters of the line read so far, counted as UTF-8 sequences:
+    /// the unit of `max_buffer_size`, which upstream counts in characters.
+    pub(crate) fn pending_chars(&self) -> usize {
+        char_count(&self.pending)
     }
 
     pub(crate) fn flush(&mut self) -> Vec<u8> {
+        self.after_carriage_return = false;
         std::mem::take(&mut self.pending)
     }
 }
 
-pub(crate) fn parse_stdout_line(line: &[u8]) -> Result<Option<Value>> {
+/// The characters of `bytes`, one per byte that does not continue a UTF-8
+/// sequence.
+pub(crate) fn char_count(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .filter(|byte| (**byte & 0b1100_0000) != 0b1000_0000)
+        .count()
+}
+
+/// Reads one line of CLI output. A blank line, a `null`, and a line that is
+/// not JSON carry no message: the last two are skipped with a `debug`
+/// event holding their first 200 characters, as the TypeScript SDK logs and
+/// skips them, so one bad line never ends the session. Any other JSON value,
+/// an array, a string or a number included, is a message: the TypeScript
+/// SDK delivers it, and the session hands it on as [`Message::Unknown`](crate::Message::Unknown).
+pub(crate) fn parse_stdout_line(line: &[u8]) -> Option<Value> {
     let text = String::from_utf8_lossy(line);
     let text = crate::sessions::python_strip(&text);
     if text.is_empty() {
-        return Ok(None);
+        return None;
     }
-    if !text.starts_with('{') {
-        let preview: String = text.chars().take(SKIPPED_LINE_PREVIEW_CHARS).collect();
-        tracing::debug!(line = %preview, "skipping non-JSON line from CLI stdout");
-        return Ok(None);
+    match parse_json(text) {
+        Ok(Value::Null) => {
+            tracing::debug!("skipping a null line from CLI stdout");
+            None
+        }
+        Ok(value) => Some(value),
+        Err(_) => {
+            let preview: String = text.chars().take(SKIPPED_LINE_PREVIEW_CHARS).collect();
+            tracing::debug!("skipping a line of CLI stdout that is not JSON: {preview}");
+            None
+        }
     }
-    parse_json(text)
-        .map(Some)
-        .map_err(|source| Error::json_decode(text, source))
 }
 
 /// Reads one JSON text as the CLI output is read: a lone surrogate escape
@@ -239,8 +270,9 @@ pub(crate) fn oversize_error(length: usize, limit: usize) -> Error {
 
 #[cfg(test)]
 mod tests {
-    use super::{LineFramer, MAX_NESTING_DEPTH, parse_stdout_line, replace_lone_surrogates};
-    use crate::error::ErrorKind;
+    use super::{
+        LineFramer, MAX_NESTING_DEPTH, parse_json, parse_stdout_line, replace_lone_surrogates,
+    };
 
     fn lines(framer: &mut LineFramer, chunk: &str) -> Vec<String> {
         framer
@@ -251,17 +283,32 @@ mod tests {
     }
 
     #[test]
-    fn splits_on_line_feed_only_and_keeps_the_tail() {
+    fn splits_on_line_feed_carriage_return_and_both_and_keeps_the_tail() {
         let mut framer = LineFramer::default();
         assert!(lines(&mut framer, "{\"a\":").is_empty());
-        assert_eq!(framer.pending_len(), 5);
+        assert_eq!(framer.pending_chars(), 5);
         assert_eq!(
-            lines(&mut framer, " 1}\n{\"b\": 2}\r\n\n{\"c\""),
-            ["{\"a\": 1}", "{\"b\": 2}\r", ""]
+            lines(&mut framer, " 1}\n{\"b\": 2}\r\n\n{\"c\": 3}\r{\"d\""),
+            ["{\"a\": 1}", "{\"b\": 2}", "", "{\"c\": 3}"]
         );
-        assert_eq!(framer.pending_len(), 4);
-        assert_eq!(framer.flush(), b"{\"c\"");
-        assert_eq!(framer.pending_len(), 0);
+        assert_eq!(framer.pending_chars(), 4);
+        assert_eq!(framer.flush(), b"{\"d\"");
+        assert_eq!(framer.pending_chars(), 0);
+    }
+
+    #[test]
+    fn a_carriage_return_ending_one_read_pairs_with_a_line_feed_opening_the_next() {
+        let mut framer = LineFramer::default();
+        assert_eq!(lines(&mut framer, "{\"a\": 1}\r"), ["{\"a\": 1}"]);
+        assert_eq!(lines(&mut framer, "\n{\"b\": 2}\n"), ["{\"b\": 2}"]);
+        assert_eq!(lines(&mut framer, "\r\r"), ["", ""]);
+    }
+
+    #[test]
+    fn pending_characters_count_utf8_sequences_not_bytes() {
+        let mut framer = LineFramer::default();
+        assert!(lines(&mut framer, "\u{65e5}\u{672c}x").is_empty());
+        assert_eq!(framer.pending_chars(), 3);
     }
 
     #[test]
@@ -280,20 +327,16 @@ mod tests {
         let mut framer = LineFramer::default();
         assert!(framer.push(&text[..12]).is_empty());
         let complete = framer.push(&text[12..]);
-        let value = parse_stdout_line(&complete[0]).unwrap().unwrap();
+        let value = parse_stdout_line(&complete[0]).unwrap();
         assert_eq!(value["text"], "\u{65e5}\u{672c}");
     }
 
     #[test]
     fn a_lone_surrogate_escape_becomes_a_replacement_character() {
-        let value = parse_stdout_line(br#"{"t": "cut \ud83d", "u": "\udc00!"}"#)
-            .unwrap()
-            .unwrap();
+        let value = parse_stdout_line(br#"{"t": "cut \ud83d", "u": "\udc00!"}"#).unwrap();
         assert_eq!(value["t"], "cut \u{fffd}");
         assert_eq!(value["u"], "\u{fffd}!");
-        let pair = parse_stdout_line(br#"{"t": "\ud83d\ude00 \ud83d"}"#)
-            .unwrap()
-            .unwrap();
+        let pair = parse_stdout_line(br#"{"t": "\ud83d\ude00 \ud83d"}"#).unwrap();
         assert_eq!(pair["t"], "\u{1f600} \u{fffd}");
     }
 
@@ -316,13 +359,11 @@ mod tests {
                 "]".repeat(depth - 1)
             )
         };
-        let value = parse_stdout_line(nested(MAX_NESTING_DEPTH).as_bytes())
-            .unwrap()
-            .unwrap();
+        let value = parse_stdout_line(nested(MAX_NESTING_DEPTH).as_bytes()).unwrap();
         assert!(value["a"].is_array());
 
         let deeper = nested(MAX_NESTING_DEPTH + 88);
-        let value = parse_stdout_line(deeper.as_bytes()).unwrap().unwrap();
+        let value = parse_stdout_line(deeper.as_bytes()).unwrap();
         assert_eq!(value["type"], "user");
         assert_eq!(value["uuid"], "u2");
         let mut level = &value["a"];
@@ -336,7 +377,7 @@ mod tests {
         assert_eq!(kept, format!("{}{}", "[".repeat(inner), "]".repeat(inner)));
 
         let in_string = format!("{{\"a\": \"{}\"}}", "[".repeat(MAX_NESTING_DEPTH * 2));
-        assert!(parse_stdout_line(in_string.as_bytes()).unwrap().is_some());
+        assert!(parse_stdout_line(in_string.as_bytes()).is_some());
     }
 
     #[test]
@@ -351,16 +392,14 @@ mod tests {
                 [unclosed, unclosed_string, overclosed, mismatched]
                     .iter()
                     .map(|line| {
-                        parse_stdout_line(line.as_bytes())
-                            .err()
-                            .map(|error| error.kind())
+                        parse_json(line).is_err() && parse_stdout_line(line.as_bytes()).is_none()
                     })
                     .collect::<Vec<_>>()
             })
             .unwrap()
             .join()
             .unwrap();
-        assert_eq!(refused, [Some(ErrorKind::JsonDecode); 4]);
+        assert_eq!(refused, [true; 4]);
     }
 
     #[test]
@@ -373,7 +412,7 @@ mod tests {
         let read = std::thread::Builder::new()
             .stack_size(2 * 1024 * 1024)
             .spawn(move || {
-                let value = parse_stdout_line(line.as_bytes()).unwrap().unwrap();
+                let value = parse_stdout_line(line.as_bytes()).unwrap();
                 let copy = value.clone();
                 drop(value);
                 copy["type"].as_str().map(str::to_owned)
@@ -386,45 +425,47 @@ mod tests {
 
     #[test]
     fn a_line_that_is_still_invalid_keeps_the_original_error() {
-        let error = parse_stdout_line(br#"{"t": "\ud83d", }"#).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::JsonDecode);
-        assert!(error.line().is_some_and(|line| line.contains("\\ud83d")));
+        let text = r#"{"t": "\ud83d", }"#;
+        let error = parse_json(text).unwrap_err();
+        let original = serde_json::from_str::<serde_json::Value>(text).unwrap_err();
+        assert_eq!(error.to_string(), original.to_string());
+        assert_eq!(parse_stdout_line(br#"{"t": "\ud83d", }"#), None);
     }
 
     #[test]
-    fn blank_and_non_json_lines_carry_no_message() {
-        assert!(parse_stdout_line(b"").unwrap().is_none());
-        assert!(parse_stdout_line(b"  \r").unwrap().is_none());
-        assert!(
-            parse_stdout_line(b"[SandboxDebug] seccomp filter")
-                .unwrap()
-                .is_none()
-        );
-        assert!(parse_stdout_line(b"Loading...").unwrap().is_none());
+    fn blank_null_and_non_json_lines_carry_no_message() {
+        assert!(parse_stdout_line(b"").is_none());
+        assert!(parse_stdout_line(b"  \r").is_none());
+        assert!(parse_stdout_line(b"null").is_none());
+        assert!(parse_stdout_line(b"[SandboxDebug] seccomp filter").is_none());
+        assert!(parse_stdout_line(b"Loading...").is_none());
     }
 
     #[test]
-    fn a_line_that_looks_like_json_but_does_not_parse_is_an_error() {
-        let error = parse_stdout_line(b"{\"type\": \"assistant\", ").unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::JsonDecode);
-        assert!(
-            error
-                .to_string()
-                .starts_with("Failed to decode JSON: {\"type\"")
+    fn json_values_that_are_not_objects_are_messages() {
+        assert_eq!(parse_stdout_line(b"[1,2]"), Some(serde_json::json!([1, 2])));
+        assert_eq!(
+            parse_stdout_line(b"\"text\""),
+            Some(serde_json::json!("text"))
         );
+        assert_eq!(parse_stdout_line(b"42"), Some(serde_json::json!(42)));
+        assert_eq!(parse_stdout_line(b"true"), Some(serde_json::json!(true)));
+    }
+
+    #[test]
+    fn a_line_that_looks_like_json_but_does_not_parse_is_skipped() {
+        assert_eq!(parse_stdout_line(b"{\"type\": \"assistant\", "), None);
     }
 
     #[test]
     fn a_line_led_by_a_record_separator_is_read_as_python_strip_reads_it() {
-        let parsed = parse_stdout_line(b"\x1e{\"type\":\"x\"}\n").unwrap();
+        let parsed = parse_stdout_line(b"\x1e{\"type\":\"x\"}\n");
         assert_eq!(parsed, Some(serde_json::json!({"type": "x"})));
     }
 
     #[test]
     fn carriage_return_line_endings_are_tolerated() {
-        let value = parse_stdout_line(b"{\"type\": \"system\"}\r")
-            .unwrap()
-            .unwrap();
+        let value = parse_stdout_line(b"{\"type\": \"system\"}\r").unwrap();
         assert_eq!(value["type"], "system");
     }
 }

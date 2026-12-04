@@ -151,6 +151,22 @@ pub(crate) const MCP_SERVERS_NOT_APPLIED_TARGET: &str =
 /// same condition.
 pub(crate) const MCP_SERVERS_NOT_APPLIED_CODE: &str = "CLAUDE_SDK_MCP_SERVERS_NOT_APPLIED";
 
+/// The texts of the shadowed-callback warning already emitted in this
+/// process.
+static SHADOWED_WARNINGS: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Whether `warning` is emitted for the first time in this process, and
+/// records it. Upstream's `warnings.warn` shows a text once per process
+/// under Python's default filter, so a program that opens many sessions
+/// with one configuration sees it once.
+fn first_shadowed_warning(warning: &str) -> bool {
+    SHADOWED_WARNINGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(warning.to_owned())
+}
+
 /// What a CLI older than 2.1.261 writes when started with
 /// `--await-initialize`, the flag of initialize delivery.
 const UNKNOWN_AWAIT_INITIALIZE: &str = "unknown option '--await-initialize'";
@@ -160,6 +176,13 @@ const UNKNOWN_AWAIT_INITIALIZE: &str = "unknown option '--await-initialize'";
 const INITIALIZE_DELIVERY_HINT: &str = "Reading MCP servers from the initialize request needs \
      Claude Code 2.1.326 or newer: update Claude Code, or set \
      McpServersDelivery::Argv to pass the servers on the command line.";
+
+/// The hint the error of a CLI that exited on `--await-initialize` takes,
+/// before the quoted error output, in the words of the TypeScript SDK.
+const AWAIT_INITIALIZE_EXIT_HINT: &str = ". This SDK sends MCP servers over stdin by default \
+     (--await-initialize), which needs Claude Code 2.1.326 or newer: update the Claude Code you \
+     start, or set McpServersDelivery::Argv, which puts the servers' env and headers on its \
+     command line";
 
 /// How long a failed initialize waits for the reader to report how the CLI
 /// exited, when the failure was a write to a process that had already
@@ -819,12 +842,15 @@ impl ControlSession {
                 None
             }
         };
-        if let Some(warning) = shadowed {
+        if let Some(warning) = shadowed
+            && first_shadowed_warning(&warning)
+        {
             tracing::warn!(
                 target: CAN_USE_TOOL_SHADOWED_TARGET,
                 code = CAN_USE_TOOL_SHADOWED_CODE,
                 "{warning}"
             );
+            crate::warning::print_without_subscriber(&warning);
         }
         let Some(materialized) = materialized else {
             return Self::for_options(&options, transport);
@@ -957,7 +983,7 @@ impl ControlSession {
                 .stderr()
                 .is_some_and(|stderr| stderr.contains(UNKNOWN_AWAIT_INITIALIZE))
         {
-            error.with_appended_message(&format!(" {INITIALIZE_DELIVERY_HINT}"))
+            error.with_appended_message(AWAIT_INITIALIZE_EXIT_HINT)
         } else {
             error
         }
