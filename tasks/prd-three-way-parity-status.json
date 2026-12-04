@@ -1,0 +1,1321 @@
+{
+  "prd": {
+    "file": "tasks/prd-three-way-parity.md",
+    "title": "Three-way behavioral parity at 100/100 (claude-agent-rust-sdk)",
+    "created_at": "2026-12-03",
+    "status": "READY"
+  },
+  "epics": [
+    {
+      "id": "EP-021",
+      "title": "Three-way parity instrument",
+      "status": "DONE",
+      "priority": "P0",
+      "stories_total": 6,
+      "stories_done": 6
+    },
+    {
+      "id": "EP-022",
+      "title": "One pinned CLI, and an entrypoint it knows",
+      "status": "TODO",
+      "priority": "P0",
+      "stories_total": 4,
+      "stories_done": 0
+    },
+    {
+      "id": "EP-023",
+      "title": "Command line and environment",
+      "status": "TODO",
+      "priority": "P1",
+      "stories_total": 4,
+      "stories_done": 0
+    },
+    {
+      "id": "EP-024",
+      "title": "CLI output",
+      "status": "TODO",
+      "priority": "P1",
+      "stories_total": 5,
+      "stories_done": 0
+    },
+    {
+      "id": "EP-025",
+      "title": "Process lifecycle and the pinned CLI",
+      "status": "TODO",
+      "priority": "P1",
+      "stories_total": 5,
+      "stories_done": 0
+    },
+    {
+      "id": "EP-026",
+      "title": "The initialize request",
+      "status": "TODO",
+      "priority": "P1",
+      "stories_total": 2,
+      "stories_done": 0
+    },
+    {
+      "id": "EP-027",
+      "title": "Control session lifecycle",
+      "status": "TODO",
+      "priority": "P1",
+      "stories_total": 5,
+      "stories_done": 0
+    },
+    {
+      "id": "EP-028",
+      "title": "Message, response and permission fidelity",
+      "status": "TODO",
+      "priority": "P1",
+      "stories_total": 4,
+      "stories_done": 0
+    },
+    {
+      "id": "EP-029",
+      "title": "In-process MCP server",
+      "status": "TODO",
+      "priority": "P1",
+      "stories_total": 7,
+      "stories_done": 0
+    },
+    {
+      "id": "EP-030",
+      "title": "Session listing and reading",
+      "status": "TODO",
+      "priority": "P1",
+      "stories_total": 7,
+      "stories_done": 0
+    },
+    {
+      "id": "EP-031",
+      "title": "Session writes and stores",
+      "status": "TODO",
+      "priority": "P1",
+      "stories_total": 9,
+      "stories_done": 0
+    },
+    {
+      "id": "EP-032",
+      "title": "TypeScript-only launch options",
+      "status": "TODO",
+      "priority": "P1",
+      "stories_total": 7,
+      "stories_done": 0
+    },
+    {
+      "id": "EP-033",
+      "title": "TypeScript-only control methods",
+      "status": "TODO",
+      "priority": "P1",
+      "stories_total": 7,
+      "stories_done": 0
+    },
+    {
+      "id": "EP-034",
+      "title": "TypeScript-only callbacks and session features",
+      "status": "TODO",
+      "priority": "P1",
+      "stories_total": 9,
+      "stories_done": 0
+    },
+    {
+      "id": "EP-035",
+      "title": "Certification at 100/100",
+      "status": "TODO",
+      "priority": "P1",
+      "stories_total": 1,
+      "stories_done": 0
+    }
+  ],
+  "stories": [
+    {
+      "id": "US-092",
+      "title": "Write the rule and import the behavior ledger",
+      "epic": "EP-021",
+      "status": "DONE",
+      "priority": "P0",
+      "blocked_by": [],
+      "started_at": "2026-12-03",
+      "completed_at": "2026-12-04",
+      "reviewed_at": "2026-12-04"
+    },
+    {
+      "id": "US-093",
+      "title": "Score the ledger and publish the score",
+      "epic": "EP-021",
+      "status": "DONE",
+      "priority": "P0",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": "2026-12-03",
+      "completed_at": "2026-12-04",
+      "reviewed_at": "2026-12-04"
+    },
+    {
+      "id": "US-094",
+      "title": "Pin and fetch the TypeScript SDK package",
+      "epic": "EP-021",
+      "status": "DONE",
+      "priority": "P0",
+      "blocked_by": [],
+      "started_at": "2026-12-03",
+      "completed_at": "2026-12-04",
+      "reviewed_at": "2026-12-04"
+    },
+    {
+      "id": "US-095",
+      "title": "Add a TypeScript driver to the differential harness",
+      "epic": "EP-021",
+      "status": "DONE",
+      "priority": "P0",
+      "blocked_by": [
+        "US-093",
+        "US-094"
+      ],
+      "started_at": "2026-12-03",
+      "completed_at": "2026-12-04",
+      "reviewed_at": "2026-12-04"
+    },
+    {
+      "id": "US-096",
+      "title": "Explain every TypeScript difference in the ledger",
+      "epic": "EP-021",
+      "status": "DONE",
+      "priority": "P0",
+      "blocked_by": [
+        "US-095"
+      ],
+      "started_at": "2026-12-04",
+      "completed_at": "2026-12-04",
+      "reviewed_at": "2026-12-04"
+    },
+    {
+      "id": "US-097",
+      "title": "Run the three-way harness in CI",
+      "epic": "EP-021",
+      "status": "DONE",
+      "priority": "P0",
+      "blocked_by": [
+        "US-093",
+        "US-094",
+        "US-096"
+      ],
+      "started_at": "2026-12-04",
+      "completed_at": "2026-12-04",
+      "reviewed_at": "2026-12-04"
+    },
+    {
+      "id": "US-098",
+      "title": "Move the pin to the Python tag that bundles CLI 2.1.335 or newer",
+      "epic": "EP-022",
+      "status": "TODO",
+      "priority": "P0",
+      "blocked_by": [
+        "US-092",
+        "US-094",
+        "US-095",
+        "US-096",
+        "US-097"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-099",
+      "title": "Watch TypeScript SDK releases",
+      "epic": "EP-022",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-094"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-100",
+      "title": "Validate assumption: what CLI 2.1.335 does with sdk-rs, sdk-cli and sdk-py",
+      "epic": "EP-022",
+      "status": "TODO",
+      "priority": "P0",
+      "blocked_by": [],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-101",
+      "title": "Send sdk-cli by default and sdk-rs on request",
+      "epic": "EP-022",
+      "status": "TODO",
+      "priority": "P0",
+      "blocked_by": [
+        "US-092",
+        "US-094",
+        "US-100"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-102",
+      "title": "Bind option values with the equals form",
+      "epic": "EP-023",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-103",
+      "title": "Merge the sandbox block as the references do",
+      "epic": "EP-023",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-104",
+      "title": "Spell argument values as Python does",
+      "epic": "EP-023",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-105",
+      "title": "Environment precedence and Windows variables",
+      "epic": "EP-023",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-106",
+      "title": "Always pipe the CLI's stderr",
+      "epic": "EP-024",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-107",
+      "title": "Quote the redacted stderr tail in process errors",
+      "epic": "EP-024",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-106"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-108",
+      "title": "Add the stderr hint to initialize failures",
+      "epic": "EP-024",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-106"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-109",
+      "title": "Frame stdout as the references do",
+      "epic": "EP-024",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-110",
+      "title": "Warn without a tracing subscriber",
+      "epic": "EP-024",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-111",
+      "title": "Signal only the child by default on Unix; tree kill on request",
+      "epic": "EP-025",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-112",
+      "title": "Share the console and end stdin at exit by default on Windows",
+      "epic": "EP-025",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-111"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-113",
+      "title": "Skip quoted PATH entries on Windows",
+      "epic": "EP-025",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-114",
+      "title": "Install the pinned CLI on request",
+      "epic": "EP-025",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-115",
+      "title": "Verify the signed release manifest",
+      "epic": "EP-025",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-114"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-116",
+      "title": "Complete the initialize delivery of MCP servers",
+      "epic": "EP-026",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-104"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-117",
+      "title": "Send the system prompt in the initialize request",
+      "epic": "EP-026",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-102"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-118",
+      "title": "Order the initialize handshake as the references do",
+      "epic": "EP-027",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-119",
+      "title": "Reset the last error result as TS 0.3.335 does",
+      "epic": "EP-027",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-120",
+      "title": "Route control traffic as the references do",
+      "epic": "EP-027",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-121",
+      "title": "End resume conflicts, the timeout variable and mirror frames as Python does",
+      "epic": "EP-027",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-122",
+      "title": "Keep the hook output key order the application wrote",
+      "epic": "EP-027",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-123",
+      "title": "Deliver unreadable frames raw",
+      "epic": "EP-028",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-124",
+      "title": "Status responses without invented values",
+      "epic": "EP-028",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-120"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-125",
+      "title": "Message counters without invented values",
+      "epic": "EP-028",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-123",
+        "US-124"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-126",
+      "title": "Keep every permission field",
+      "epic": "EP-028",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-127",
+      "title": "Pass tool content and result keys through",
+      "epic": "EP-029",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-095"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-128",
+      "title": "Match Python re semantics in schema patterns",
+      "epic": "EP-029",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-095"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-129",
+      "title": "Serve \\N{NAME} escapes and conditionals in schema patterns",
+      "epic": "EP-029",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-128"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-130",
+      "title": "Validate arguments and request parameters as the references do",
+      "epic": "EP-029",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-128",
+        "US-129"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-131",
+      "title": "Serve tool methods before initialize",
+      "epic": "EP-029",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-095",
+        "US-130"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-132",
+      "title": "Carry server-initiated messages to the CLI",
+      "epic": "EP-029",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-095"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-133",
+      "title": "Duplicate tool names and non-object schemas",
+      "epic": "EP-029",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-134",
+      "title": "Read a listed session's first prompt as the CLI does",
+      "epic": "EP-030",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-135",
+      "title": "Read the working directory and title the CLI wrote",
+      "epic": "EP-030",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-136",
+      "title": "List the sessions and project directories the CLI lists",
+      "epic": "EP-030",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-137",
+      "title": "Show and annotate messages as the CLI does",
+      "epic": "EP-030",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-138",
+      "title": "Return queued prompts and voice-call turns as user messages",
+      "epic": "EP-030",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-094",
+        "US-137"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-139",
+      "title": "Parse timestamps as the CLI does",
+      "epic": "EP-030",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-140",
+      "title": "Edge values: mtime rounding, non-string ids, no home directory",
+      "epic": "EP-030",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-094",
+        "US-137"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-141",
+      "title": "Copy forked entries as the CLI and Python write them",
+      "epic": "EP-031",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-142",
+      "title": "Carry the session state entries into a fork",
+      "epic": "EP-031",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-141"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-143",
+      "title": "Cut a fork where the CLI reads the cut",
+      "epic": "EP-031",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-138",
+        "US-142"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-144",
+      "title": "Delete with tombstones and superseded siblings",
+      "epic": "EP-031",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-145",
+      "title": "Hold any JSON value in a session store entry",
+      "epic": "EP-031",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-146",
+      "title": "Import a transcript into a store as TypeScript does",
+      "epic": "EP-031",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-145"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-147",
+      "title": "Materialize a resume from a store as TypeScript does",
+      "epic": "EP-031",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-148",
+      "title": "Mirror transcripts as the references do",
+      "epic": "EP-031",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-145"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-149",
+      "title": "Add four TypeScript session-store conformance checks",
+      "epic": "EP-031",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-150",
+      "title": "Launch flags",
+      "epic": "EP-032",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-151",
+      "title": "AskUserQuestion configuration and an empty environment",
+      "epic": "EP-032",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-152",
+      "title": "Configuration sent in the initialize request",
+      "epic": "EP-032",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-153",
+      "title": "Plugin delivery and plugins without MCP discovery",
+      "epic": "EP-032",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-154",
+      "title": "A system prompt made of sections",
+      "epic": "EP-032",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-117"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-155",
+      "title": "Run a JavaScript build of the CLI under node, bun or deno",
+      "epic": "EP-032",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-156",
+      "title": "Start the CLI through a custom spawn",
+      "epic": "EP-032",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-155"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-157",
+      "title": "Reload plugins, skills and output styles",
+      "epic": "EP-033",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-124"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-158",
+      "title": "Change settings during a session",
+      "epic": "EP-033",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-159",
+      "title": "Replace MCP servers during a session",
+      "epic": "EP-033",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-124"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-160",
+      "title": "Change the tools of an in-process server while it runs",
+      "epic": "EP-033",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-132"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-161",
+      "title": "Read what initialize announced",
+      "epic": "EP-033",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-124",
+        "US-157"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-162",
+      "title": "Richer results from shared methods",
+      "epic": "EP-033",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-124"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-163",
+      "title": "Background tasks, read state and file reads",
+      "epic": "EP-033",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-124",
+        "US-157",
+        "US-158",
+        "US-159"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-164",
+      "title": "Answer MCP elicitation requests",
+      "epic": "EP-034",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-166"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-165",
+      "title": "Answer user dialogs",
+      "epic": "EP-034",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-166",
+      "title": "Decision classification and callback cancellation",
+      "epic": "EP-034",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-167",
+      "title": "Search hints and instructions on the in-process server",
+      "epic": "EP-034",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-168",
+      "title": "A context for in-process tool handlers",
+      "epic": "EP-034",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-132"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-169",
+      "title": "Per-server timeout and tool policy in initialize",
+      "epic": "EP-034",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-116"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-170",
+      "title": "Archive and unarchive sessions",
+      "epic": "EP-034",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-171",
+      "title": "Hide programmatic sessions and read system messages",
+      "epic": "EP-034",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-101"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-172",
+      "title": "Typed inputs for the TypeScript-only hook events",
+      "epic": "EP-034",
+      "status": "TODO",
+      "priority": "P2",
+      "blocked_by": [
+        "US-092"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "US-173",
+      "title": "Close the ledger at 100/100",
+      "epic": "EP-035",
+      "status": "TODO",
+      "priority": "P1",
+      "blocked_by": [
+        "US-092",
+        "US-093",
+        "US-094",
+        "US-095",
+        "US-096",
+        "US-097",
+        "US-098",
+        "US-099",
+        "US-100",
+        "US-101",
+        "US-102",
+        "US-103",
+        "US-104",
+        "US-105",
+        "US-106",
+        "US-107",
+        "US-108",
+        "US-109",
+        "US-110",
+        "US-111",
+        "US-112",
+        "US-113",
+        "US-114",
+        "US-115",
+        "US-116",
+        "US-117",
+        "US-118",
+        "US-119",
+        "US-120",
+        "US-121",
+        "US-122",
+        "US-123",
+        "US-124",
+        "US-125",
+        "US-126",
+        "US-127",
+        "US-128",
+        "US-129",
+        "US-130",
+        "US-131",
+        "US-132",
+        "US-133",
+        "US-134",
+        "US-135",
+        "US-136",
+        "US-137",
+        "US-138",
+        "US-139",
+        "US-140",
+        "US-141",
+        "US-142",
+        "US-143",
+        "US-144",
+        "US-145",
+        "US-146",
+        "US-147",
+        "US-148",
+        "US-149",
+        "US-150",
+        "US-151",
+        "US-152",
+        "US-153",
+        "US-154",
+        "US-155",
+        "US-156",
+        "US-157",
+        "US-158",
+        "US-159",
+        "US-160",
+        "US-161",
+        "US-162",
+        "US-163",
+        "US-164",
+        "US-165",
+        "US-166",
+        "US-167",
+        "US-168",
+        "US-169",
+        "US-170",
+        "US-171"
+      ],
+      "started_at": null,
+      "completed_at": null,
+      "reviewed_at": null
+    }
+  ]
+}
