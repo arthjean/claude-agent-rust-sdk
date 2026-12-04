@@ -25,10 +25,10 @@
     {
       "id": "EP-023",
       "title": "Command line and environment",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "stories_total": 4,
-      "stories_done": 0
+      "stories_done": 4
     },
     {
       "id": "EP-024",
@@ -265,53 +265,53 @@
       "id": "US-102",
       "title": "Bind option values with the equals form",
       "epic": "EP-023",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "blocked_by": [
         "US-092"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-04",
+      "completed_at": "2026-12-04",
+      "reviewed_at": "2026-12-04"
     },
     {
       "id": "US-103",
       "title": "Merge the sandbox block as the references do",
       "epic": "EP-023",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "blocked_by": [
         "US-092"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-04",
+      "completed_at": "2026-12-04",
+      "reviewed_at": "2026-12-04"
     },
     {
       "id": "US-104",
       "title": "Spell argument values as Python does",
       "epic": "EP-023",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "blocked_by": [
         "US-092"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-04",
+      "completed_at": "2026-12-04",
+      "reviewed_at": "2026-12-04"
     },
     {
       "id": "US-105",
       "title": "Environment precedence and Windows variables",
       "epic": "EP-023",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "blocked_by": [
         "US-092"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-04",
+      "completed_at": "2026-12-04",
+      "reviewed_at": "2026-12-04"
     },
     {
       "id": "US-106",
