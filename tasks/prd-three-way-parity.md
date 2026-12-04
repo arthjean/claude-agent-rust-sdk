@@ -13,6 +13,7 @@
 | 1.5 | 2026-12-04 | Arthur Jean | EP-022, owner decision: the tested CLI is its own pin, apart from the Python tag. The crate bundles no CLI and the differential harness plays every SDK against `fake-claude`, so the CLI a Python tag bundles decides nothing the crate measures; waiting for that tag (US-098 as written) coupled `CLI_VERSION` to Python's release cadence. New command `cargo xtask cli-sync <2.1.N>` moves `CLI_VERSION`, its copies and the TypeScript SDK `0.3.N` that bundles it (`TS_SDK_VERSION`, `parity/drivers`, lockfile refreshed by npm with `--package-lock-only --ignore-scripts`), after checking that the registry's `0.3.N` declares `claudeCodeVersion` `2.1.N`. `upstream-sync <tag>` moves only the Python pin and refuses a tag that bundles a CLI newer than `CLI_VERSION`. US-098 is rewritten for this and done with `cli-sync 2.1.335`; the Python pin stays `v0.2.189` (CLI 2.1.332) until a tag carries code to port, `4a6e2d9` among it. The three-way `parity-diff` before and after the move gives the same 50 matching cases, so no row moves |
 | 1.6 | 2026-12-04 | Arthur Jean | EP-022 review: the epic outcome and the third criterion of US-099 follow changelog 1.5. The outcome no longer has the Python pin name the tested CLI release (it bundles no newer one), and the TypeScript issue gives the `cargo xtask cli-sync 2.1.N` command instead of an `upstream-sync` move with a Python tag |
 | 1.7 | 2026-12-04 | Arthur Jean | EP-023 review: the US-104 criterion on `parity/cases/thinking-tokens-zero.json` asked for one new `[wire]` entry, but the harness compares flags by name, so the case differs from Python at two locations, `arg --thinking` (Python absent) and `arg --max-thinking-tokens` (Rust absent), and a ledger entry matches one location. The criterion now asks for one entry per location, each naming R1 and the CLI's `MAX_THINKING_TOKENS` override |
+| 1.8 | 2026-12-04 | Arthur Jean | EP-024 review: three departures. (1) US-110 defines "no subscriber" as `tracing::dispatcher::has_been_set()` returning false, but `tracing-core` 0.1.36 sets that flag in `set_default` too (`src/dispatcher.rs:849`), so the definition contradicts the third criterion (a `with_default` subscriber must still let the warning print). The crate reads the default dispatcher from a fresh thread, which sees the global default only (`src/warning.rs`); the first and second criteria are read with "no global default subscriber" in that sense. (2) US-107 says TypeScript's buffered tail holds at most 4,096 characters and the redaction reads that much; in `sdk.mjs` the buffer grows by a whole read past 4,096 and is redacted, then cut to 2,048, at each such step (`this.stderrTail=Fg(Fu(this.stderrTail),iL)`), so a secret longer than the quote is replaced whole. Redacting only the last 4,096 characters at the error quoted the last 2,048 characters of a 4,500-character bearer token in clear (`cli_output.rs::a_token_longer_than_the_quote_is_left_out_even_when_it_starts_far_back`, red before the fix). The crate now buffers as TypeScript does (`QuotedTail` in `src/transport/redact.rs`, fed in parts of at most 8 KiB); a redaction past the backtrack limit makes the session quote nothing. (3) D45 is a theme of row TR72, not a row, so it carries no `evidence` of its own: TR72 names the test of the fourth criterion, and the test of the fifth stands beside it. The review also rewrote the two `typescript-differs` entries `observed.ts-stderr-chunks-*` of `parity/differences.toml`, which said US-106 would rewrite them and which `parity-diff --typescript` reported stale: three `rust-more-robust` entries `observed.stderr-text-as-written-*` (row TR72) now record the lines Rust hands on as written |
 
 ## Problem Statement
 
@@ -1066,26 +1067,26 @@ What the CLI writes on stdout and stderr reaches the program as the selected ref
 - `parity/differences.toml:530-538` (`[behavior.process-error-stderr]`).
 
 **Acceptance Criteria:**
-- [ ] Given no `stderr` callback and a CLI that writes a marker line to stderr, when a host process runs a session, then the marker appears on the host's stderr (host re-exec test, replacing the test at `tests/transport.rs:1030`)
-- [ ] On Linux, given no `stderr` callback, when a session is connected, then the CLI's file descriptor 2 is a pipe (`/proc/<pid>/fd/2` reads `pipe:[...]`)
-- [ ] Given no `stderr` callback and a host whose own stderr is closed, when the CLI writes to stderr and the session runs to its result, then the session ends normally
-- [ ] Given a callback and a CLI that writes `a\n` then `b\r\n`, when the session runs, then the callback receives `a\n` and `b\r\n`
-- [ ] Given a callback and a CLI that writes a blank line and a line with trailing spaces, when the session runs, then the callback receives `\n` and the line with its spaces
-- [ ] Given a callback and any stderr text, when the session ends, then the concatenation of what the callback received equals the text the CLI wrote
-- [ ] Given a callback and stderr bytes that are not valid UTF-8, when the session runs, then the callback receives the text with U+FFFD in their place
-- [ ] Given a callback, `max_buffer_size(4096)`, and a stderr line without a newline longer than 4,096 characters, when the session runs, then the callback receives it before the newline arrives
-- [ ] Given a callback, no `max_buffer_size`, and a stderr line without a newline longer than 1 MiB, when the session runs, then the callback receives it before the newline arrives
-- [ ] Given no callback and a CLI that writes `boom` to stderr and exits with code 1, when the session reads its output, then `Error::stderr()` of the `Process` error holds `boom`
-- [ ] Given no callback and a CLI that writes 10,000 bytes to stderr and exits with code 1, when the error is read, then `Error::stderr()` holds the last 8 KiB
-- [ ] The rustdoc of `Error::stderr` says it holds the last 8 KiB of the CLI's stderr, with or without a callback
-- [ ] The rustdoc of `ClaudeAgentOptions::stderr` says the CLI's stderr is always read, and shown on the program's stderr when no callback is set
-- [ ] The rustdoc of `StderrCallback` says the callback receives the text as the CLI wrote it, newlines, blank lines and trailing spaces included
-- [ ] The rustdoc of `ClaudeAgentOptions::max_buffer_size` says that, when the option is unset, a stdout message has no limit while a stderr line without a newline is still delivered once it reaches 1 MiB
-- [ ] `examples/stderr_callback.rs` trims each piece of text it receives before it tests and prints it
-- [ ] `[behavior.process-error-stderr]` says the error keeps the tail in `Error::stderr()` with or without a callback
-- [ ] A new `[behavior]` entry records the untrimmed callback text, naming R3b and the test of the fourth criterion
-- [ ] In `parity/behaviors.toml`, rows TR71, TR72, D45 and TR88 are `aligned` with `evidence` naming the tests of the first, fourth, fifth and second criteria
-- [ ] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` for the piped stderr and the callback text
+- [x] Given no `stderr` callback and a CLI that writes a marker line to stderr, when a host process runs a session, then the marker appears on the host's stderr (host re-exec test, replacing the test at `tests/transport.rs:1030`)
+- [x] On Linux, given no `stderr` callback, when a session is connected, then the CLI's file descriptor 2 is a pipe (`/proc/<pid>/fd/2` reads `pipe:[...]`)
+- [x] Given no `stderr` callback and a host whose own stderr is closed, when the CLI writes to stderr and the session runs to its result, then the session ends normally
+- [x] Given a callback and a CLI that writes `a\n` then `b\r\n`, when the session runs, then the callback receives `a\n` and `b\r\n`
+- [x] Given a callback and a CLI that writes a blank line and a line with trailing spaces, when the session runs, then the callback receives `\n` and the line with its spaces
+- [x] Given a callback and any stderr text, when the session ends, then the concatenation of what the callback received equals the text the CLI wrote
+- [x] Given a callback and stderr bytes that are not valid UTF-8, when the session runs, then the callback receives the text with U+FFFD in their place
+- [x] Given a callback, `max_buffer_size(4096)`, and a stderr line without a newline longer than 4,096 characters, when the session runs, then the callback receives it before the newline arrives
+- [x] Given a callback, no `max_buffer_size`, and a stderr line without a newline longer than 1 MiB, when the session runs, then the callback receives it before the newline arrives
+- [x] Given no callback and a CLI that writes `boom` to stderr and exits with code 1, when the session reads its output, then `Error::stderr()` of the `Process` error holds `boom`
+- [x] Given no callback and a CLI that writes 10,000 bytes to stderr and exits with code 1, when the error is read, then `Error::stderr()` holds the last 8 KiB
+- [x] The rustdoc of `Error::stderr` says it holds the last 8 KiB of the CLI's stderr, with or without a callback
+- [x] The rustdoc of `ClaudeAgentOptions::stderr` says the CLI's stderr is always read, and shown on the program's stderr when no callback is set
+- [x] The rustdoc of `StderrCallback` says the callback receives the text as the CLI wrote it, newlines, blank lines and trailing spaces included
+- [x] The rustdoc of `ClaudeAgentOptions::max_buffer_size` says that, when the option is unset, a stdout message has no limit while a stderr line without a newline is still delivered once it reaches 1 MiB
+- [x] `examples/stderr_callback.rs` trims each piece of text it receives before it tests and prints it
+- [x] `[behavior.process-error-stderr]` says the error keeps the tail in `Error::stderr()` with or without a callback
+- [x] A new `[behavior]` entry records the untrimmed callback text, naming R3b and the test of the fourth criterion
+- [x] In `parity/behaviors.toml`, rows TR71, TR72, D45 and TR88 are `aligned` with `evidence` naming the tests of the first, fourth, fifth and second criteria (changelog 1.8: D45 is a theme of TR72, which names the test of the fourth criterion)
+- [x] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` for the piped stderr and the callback text
 
 #### US-107: Quote the redacted stderr tail in process errors
 **Description:** As a Rust application developer who logs errors, I want a process error's message to end with the last lines the CLI wrote to stderr, with its tokens and keys replaced as the TypeScript SDK replaces them, so that a failed session explains itself and logging it never writes a credential the CLI printed.
@@ -1114,25 +1115,25 @@ What the CLI writes on stdout and stderr reaches the program as the selected ref
 - **Regex approach:** the rules use positive and negative lookaheads (some nested, some lazy), one single-character negative lookbehind, lazy quantifiers, and the `i` flag; no backreference. The `regex` crate supports none of the lookarounds. Use `fancy-regex`, which adds lookahead, constant-size lookbehind and lazy quantifiers on top of `regex` and keeps JavaScript's syntax, so each TS pattern ports as written, with three translations. `\s` becomes JavaScript's explicit class `[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]` (Rust's Unicode `\s` misses U+FEFF and adds U+0085, which JavaScript leaves out). `\w`, `\d` and `\b` take their ASCII forms. The `i` flag folds ASCII letters only, as JavaScript does without `u`. The bound on the work is the engine's backtrack limit (`RegexBuilder::backtrack_limit`, `fancy-regex` 0.20.2 `src/lib.rs:815`), not a clock: past it, a match returns `RuntimeError::BacktrackLimitExceeded`, and the fallback leaves the stderr text out of the message (fail closed), so a redaction that cannot finish never quotes unredacted text. The input is at most 4,096 characters. The implementer pins the version after checking its docs.
 
 **Acceptance Criteria:**
-- [ ] Given no callback and a CLI that writes `boom` to stderr and exits with code 1, when the session reads its output, then the `Process` error's message ends with `. stderr: boom`
-- [ ] Given a CLI that writes 5,000 characters to stderr and exits with code 1, when the error is read, then its message holds only the last 2,048 characters after `. stderr: `
-- [ ] Given a CLI that writes to stderr and is killed by a signal, when the error is read, then its message ends with the same `. stderr: ` suffix
-- [ ] Given a CLI that exits with code 1 and writes nothing to stderr, when the error is read, then its message has no `. stderr:` suffix
-- [ ] A fixture `crates/claude-agent-rust-sdk/tests/fixtures/stderr-redaction.json` holds input texts and the output TS 0.3.335's `Fu` gives for each, recorded once with Node from the npm package, offline: at least one input per rule of `XQe` and `QQe`, and near misses for each lookaround (a token one character too short, a token without a digit, a key preceded by a letter)
-- [ ] The fixture holds whitespace cases: `Bearer` followed by a no-break space (U+00A0), by U+FEFF, and by U+0085, each before a token, and a `Basic` credential after `:` and a no-break space
-- [ ] The fixture holds case-folding near misses: a Kelvin sign (U+212A) in place of `k` and a long s (U+017F) in place of `s` in text that a rule with the `i` flag would otherwise match
-- [ ] Given each fixture input, when the crate's redaction runs on it, then the output equals the fixture's
-- [ ] Given a CLI that writes `Authorization: Bearer abcdefghijklmnop1234` and `sk-ant-api03-` followed by 40 key characters, then exits with code 1, when the error is read, then its message holds `Bearer <token>` and `<token>` and neither secret
-- [ ] Given a CLI that writes `Bearer` and a no-break space before a 20-character token, then exits with code 1, when the error is read, then its message holds `Bearer <token>` and not the token
-- [ ] Given the same CLIs, when the error is read, then `Error::stderr()` holds the text as written
-- [ ] Given a CLI whose stderr holds a key that crosses the 2,048-character cut, when the error is read, then no part of the key is in the message
-- [ ] Given a backtrack limit lowered through a `testing`-feature setter and a stderr text that exceeds it, when the error is built, then the fallback path is taken (the test asserts the path, not a duration), the message has no `. stderr:` suffix, and `Error::stderr()` still holds the text
-- [ ] Given the default backtrack limit and each fixture input, when the redaction runs, then the fallback path is not taken
-- [ ] Given a `stderr` callback, when the CLI writes a token, then the callback receives it unredacted, as TS's callback does
-- [ ] The rustdoc of `Error::process` (`src/error.rs:281-283`) says the message ends with the redacted last 2,048 characters of the CLI's stderr, and no longer says the error output never reaches a log through the text of the error
-- [ ] `[behavior.process-error-stderr]` says the error carries the redacted tail in its text with or without a callback
-- [ ] In `parity/behaviors.toml`, rows TR75 and TY27 are `aligned` with `evidence` naming the tests of the first and second criteria
-- [ ] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` for the redacted stderr tail in the error message
+- [x] Given no callback and a CLI that writes `boom` to stderr and exits with code 1, when the session reads its output, then the `Process` error's message ends with `. stderr: boom`
+- [x] Given a CLI that writes 5,000 characters to stderr and exits with code 1, when the error is read, then its message holds only the last 2,048 characters after `. stderr: `
+- [x] Given a CLI that writes to stderr and is killed by a signal, when the error is read, then its message ends with the same `. stderr: ` suffix
+- [x] Given a CLI that exits with code 1 and writes nothing to stderr, when the error is read, then its message has no `. stderr:` suffix
+- [x] A fixture `crates/claude-agent-rust-sdk/tests/fixtures/stderr-redaction.json` holds input texts and the output TS 0.3.335's `Fu` gives for each, recorded once with Node from the npm package, offline: at least one input per rule of `XQe` and `QQe`, and near misses for each lookaround (a token one character too short, a token without a digit, a key preceded by a letter)
+- [x] The fixture holds whitespace cases: `Bearer` followed by a no-break space (U+00A0), by U+FEFF, and by U+0085, each before a token, and a `Basic` credential after `:` and a no-break space
+- [x] The fixture holds case-folding near misses: a Kelvin sign (U+212A) in place of `k` and a long s (U+017F) in place of `s` in text that a rule with the `i` flag would otherwise match
+- [x] Given each fixture input, when the crate's redaction runs on it, then the output equals the fixture's
+- [x] Given a CLI that writes `Authorization: Bearer abcdefghijklmnop1234` and `sk-ant-api03-` followed by 40 key characters, then exits with code 1, when the error is read, then its message holds `Bearer <token>` and `<token>` and neither secret
+- [x] Given a CLI that writes `Bearer` and a no-break space before a 20-character token, then exits with code 1, when the error is read, then its message holds `Bearer <token>` and not the token
+- [x] Given the same CLIs, when the error is read, then `Error::stderr()` holds the text as written
+- [x] Given a CLI whose stderr holds a key that crosses the 2,048-character cut, when the error is read, then no part of the key is in the message (changelog 1.8: also a token longer than the quote that starts more than 4,096 characters back)
+- [x] Given a backtrack limit lowered through a `testing`-feature setter and a stderr text that exceeds it, when the error is built, then the fallback path is taken (the test asserts the path, not a duration), the message has no `. stderr:` suffix, and `Error::stderr()` still holds the text
+- [x] Given the default backtrack limit and each fixture input, when the redaction runs, then the fallback path is not taken
+- [x] Given a `stderr` callback, when the CLI writes a token, then the callback receives it unredacted, as TS's callback does
+- [x] The rustdoc of `Error::process` (`src/error.rs:281-283`) says the message ends with the redacted last 2,048 characters of the CLI's stderr, and no longer says the error output never reaches a log through the text of the error
+- [x] `[behavior.process-error-stderr]` says the error carries the redacted tail in its text with or without a callback
+- [x] In `parity/behaviors.toml`, rows TR75 and TY27 are `aligned` with `evidence` naming the tests of the first and second criteria
+- [x] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` for the redacted stderr tail in the error message
 
 #### US-108: Add the stderr hint to initialize failures
 **Description:** As a Rust application developer on a CLI older than 2.1.261, I want the error of a CLI that exits on `--await-initialize` to name the opt-out and quote its stderr without a callback so that I can fix it from the error alone.
@@ -1156,13 +1157,13 @@ What the CLI writes on stdout and stderr reaches the program as the selected ref
 - `crates/claude-agent-rust-sdk/tests/mcp_delivery.rs:503` (`a_cli_that_does_not_know_await_initialize_fails_with_the_opt_out_hint`).
 
 **Acceptance Criteria:**
-- [ ] Given servers sent in the initialize request, no `stderr` callback, and a CLI that writes `error: unknown option '--await-initialize'` and exits with code 1, when `connect` runs, then it fails with `ErrorKind::Process` whose message names 2.1.326 and `McpServersDelivery::Argv`
-- [ ] Given the same failure, when the message is read, then the hint comes before `. stderr: ` and says that `Argv` puts the servers' env and headers on the command line
-- [ ] Given the same CLI and `McpServersDelivery::Argv`, when `connect` runs, then the error has no hint
-- [ ] Given servers sent in the initialize request and a CLI that exits with code 1 and other stderr text, when `connect` runs, then the error has no hint
-- [ ] The rustdoc of `McpServersDelivery::Initialize` no longer says a callback is needed
-- [ ] In `parity/behaviors.toml`, rows TR76 and CT20 are `aligned` with `evidence` naming the test of the first criterion
-- [ ] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` for the hint without a callback
+- [x] Given servers sent in the initialize request, no `stderr` callback, and a CLI that writes `error: unknown option '--await-initialize'` and exits with code 1, when `connect` runs, then it fails with `ErrorKind::Process` whose message names 2.1.326 and `McpServersDelivery::Argv`
+- [x] Given the same failure, when the message is read, then the hint comes before `. stderr: ` and says that `Argv` puts the servers' env and headers on the command line
+- [x] Given the same CLI and `McpServersDelivery::Argv`, when `connect` runs, then the error has no hint
+- [x] Given servers sent in the initialize request and a CLI that exits with code 1 and other stderr text, when `connect` runs, then the error has no hint
+- [x] The rustdoc of `McpServersDelivery::Initialize` no longer says a callback is needed
+- [x] In `parity/behaviors.toml`, rows TR76 and CT20 are `aligned` with `evidence` naming the test of the first criterion
+- [x] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` for the hint without a callback
 
 #### US-109: Frame stdout as the references do
 **Description:** As a Rust application developer, I want every frame the CLI writes delivered, and a bad line skipped instead of ending my session, so that one odd line or one large tool result does not cost me the session.
@@ -1192,24 +1193,24 @@ What the CLI writes on stdout and stderr reaches the program as the selected ref
 - `parity/differences.toml:440-448` (`[behavior.message-limit-in-bytes]`), `:590-598` (`[behavior.nesting-depth-limit]`); `parity/tests.toml:938-946`.
 
 **Acceptance Criteria:**
-- [ ] Given a CLI that writes `{"type":"a"}\r{"type":"b"}\n`, when `query()` runs, then it yields two messages, `a` then `b`
-- [ ] Given a CLI that writes a message line ending in CRLF, when `query()` runs, then it yields the message
-- [ ] Given a CLI that writes the line `[1,2]`, when `query()` runs, then it yields `Message::Unknown` holding `[1,2]`
-- [ ] Given a CLI that writes the lines `"text"`, `42` and `true`, when `query()` runs, then it yields three `Message::Unknown` values holding them
-- [ ] Given a CLI that writes the line `null` followed by a message, when `query()` runs, then it yields only that message
-- [ ] Given `parse_message` called with `json!([1])`, when it runs, then it still fails with `ErrorKind::MessageParse`, as Python's `parse_message` does
-- [ ] Given a CLI that writes `{"type":` on one line followed by a message, when `query()` runs, then it yields that message and no error
-- [ ] Given the same corrupt line, when the session reads it, then a `debug` event holds its first 200 characters
-- [ ] Given default options and a CLI that writes a 3 MiB message line, when `query()` runs, then it yields that message whole
-- [ ] Given `max_buffer_size(2048)` and a line of 1,500 characters that takes 3,000 bytes, when `query()` runs, then it yields the message
-- [ ] Given `max_buffer_size(2048)` and a line of 2,049 characters, when `query()` runs, then the stream ends with `ErrorKind::JsonDecode` whose message names the limit
-- [ ] Given `max_buffer_size(2048)` and a partial line of 2,049 characters with no newline yet, when the session reads it, then the stream ends with the same error
-- [ ] The rustdoc of `ClaudeAgentOptions::max_buffer_size` says the limit counts characters, and that when the option is unset a stdout message has no limit while a stderr line without a newline is still delivered once it reaches 1 MiB (US-106)
-- [ ] `[behavior.nesting-depth-limit]` stays, with a `reason` that names R3b (the line arrives with its data kept) and R4 (the levels past 512 kept as their JSON text)
-- [ ] `[behavior.message-limit-in-bytes]` is removed, and new `[behavior]` entries record the lone CR, the non-object values, the skipped corrupt line and the absent default limit, each naming R3b and its test
-- [ ] The `parity/tests.toml` entries of `test_malformed_complete_line_raises` and `test_buffer_size_exceeded` point to the tests of the seventh and eleventh criteria, with a `note` naming the difference
-- [ ] In `parity/behaviors.toml`, rows TR57, TR59, TY7, TR60, TY8 and TR61 are `aligned` with `evidence` naming the tests of the first, third, seventh and ninth criteria
-- [ ] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` for the four changes
+- [x] Given a CLI that writes `{"type":"a"}\r{"type":"b"}\n`, when `query()` runs, then it yields two messages, `a` then `b`
+- [x] Given a CLI that writes a message line ending in CRLF, when `query()` runs, then it yields the message
+- [x] Given a CLI that writes the line `[1,2]`, when `query()` runs, then it yields `Message::Unknown` holding `[1,2]`
+- [x] Given a CLI that writes the lines `"text"`, `42` and `true`, when `query()` runs, then it yields three `Message::Unknown` values holding them
+- [x] Given a CLI that writes the line `null` followed by a message, when `query()` runs, then it yields only that message
+- [x] Given `parse_message` called with `json!([1])`, when it runs, then it still fails with `ErrorKind::MessageParse`, as Python's `parse_message` does
+- [x] Given a CLI that writes `{"type":` on one line followed by a message, when `query()` runs, then it yields that message and no error
+- [x] Given the same corrupt line, when the session reads it, then a `debug` event holds its first 200 characters
+- [x] Given default options and a CLI that writes a 3 MiB message line, when `query()` runs, then it yields that message whole
+- [x] Given `max_buffer_size(2048)` and a line of 1,500 characters that takes 3,000 bytes, when `query()` runs, then it yields the message
+- [x] Given `max_buffer_size(2048)` and a line of 2,049 characters, when `query()` runs, then the stream ends with `ErrorKind::JsonDecode` whose message names the limit
+- [x] Given `max_buffer_size(2048)` and a partial line of 2,049 characters with no newline yet, when the session reads it, then the stream ends with the same error
+- [x] The rustdoc of `ClaudeAgentOptions::max_buffer_size` says the limit counts characters, and that when the option is unset a stdout message has no limit while a stderr line without a newline is still delivered once it reaches 1 MiB (US-106)
+- [x] `[behavior.nesting-depth-limit]` stays, with a `reason` that names R3b (the line arrives with its data kept) and R4 (the levels past 512 kept as their JSON text)
+- [x] `[behavior.message-limit-in-bytes]` is removed, and new `[behavior]` entries record the lone CR, the non-object values, the skipped corrupt line and the absent default limit, each naming R3b and its test
+- [x] The `parity/tests.toml` entries of `test_malformed_complete_line_raises` and `test_buffer_size_exceeded` point to the tests of the seventh and eleventh criteria, with a `note` naming the difference
+- [x] In `parity/behaviors.toml`, rows TR57, TR59, TY7, TR60, TY8 and TR61 are `aligned` with `evidence` naming the tests of the first, third, seventh and ninth criteria
+- [x] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` for the four changes
 
 #### US-110: Warn without a tracing subscriber
 **Description:** As a Rust application developer who set up no logging, I want the warnings the Python SDK prints to reach my stderr, once where Python shows them once, and no warning Python does not give, so that a CLI too old for my options is not a silent failure.
@@ -1239,20 +1240,20 @@ What the CLI writes on stdout and stderr reaches the program as the selected ref
 - `parity/differences.toml:230-238` (`[behavior.shadow-warning-per-session]`), `:550-558` (`[behavior.untested-cli-version]`); `parity/tests.toml:1140-1142`.
 
 **Acceptance Criteria:**
-- [ ] Given no global default subscriber (`tracing::dispatcher::has_been_set()` is false when the session connects) and an init frame without `claude_code_version`, when a host process runs a session, then the host's stderr holds the line that starts `Claude Code at` and says it is too old to report its version
-- [ ] Given a global default subscriber set with `tracing::subscriber::set_global_default` in a test file of its own, and the same frame, when a host process runs a session, then the warning is one event that subscriber records and nothing is printed to the host's stderr
-- [ ] Given no global default and a subscriber set only with `tracing::subscriber::with_default` around the session, and the same frame, when a host process runs the session, then the host's stderr holds the warning
-- [ ] Given no global default subscriber, `verbatim_prompts`, and an init frame reporting `2.1.200`, when a host process runs a session, then the host's stderr holds the `verbatim_prompts is enabled, but` warning
-- [ ] Given an init frame reporting a version other than `CLI_VERSION`, when a session runs, then no warning is logged or printed
-- [ ] Given `CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK` set, when a session runs on a CLI that reports no version, then no warning is logged or printed
-- [ ] Given two sessions connected in one process with the same shadowed `can_use_tool` configuration, when both connect, then the warning is emitted once
-- [ ] Given a second configuration whose warning names another tool, when it connects in the same process, then its warning is emitted once too
-- [ ] Given no global default subscriber and a shadowed configuration, when a host process connects, then the host's stderr holds the warning text
-- [ ] Given no global default subscriber and a host whose stderr is closed, when a warning is due, then the session goes on without a panic
-- [ ] The crate docs at `src/lib.rs:130-134` and `README.md` no longer say the crate warns on another CLI version, and say that warnings go to stderr when no global default subscriber is set
-- [ ] `[behavior.untested-cli-version]` is removed, `[behavior.shadow-warning-per-session]` describes one warning per process per text, and the `parity/tests.toml` entries at `:1141` and of `test_repeat_shadowed_configs_dedupe_under_default_filter` name the tests of the fifth and seventh criteria
-- [ ] In `parity/behaviors.toml`, rows TR66, TR67, TR68 and CT95 are `aligned` with `evidence` naming the tests of the first, fourth, fifth and seventh criteria
-- [ ] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` for the printed warnings, the removed version warning and the shadowed warning
+- [x] Given no global default subscriber (changelog 1.8: read from a fresh thread, since `has_been_set()` is also true under a scoped default) and an init frame without `claude_code_version`, when a host process runs a session, then the host's stderr holds the line that starts `Claude Code at` and says it is too old to report its version
+- [x] Given a global default subscriber set with `tracing::subscriber::set_global_default` in a test file of its own, and the same frame, when a host process runs a session, then the warning is one event that subscriber records and nothing is printed to the host's stderr
+- [x] Given no global default and a subscriber set only with `tracing::subscriber::with_default` around the session, and the same frame, when a host process runs the session, then the host's stderr holds the warning
+- [x] Given no global default subscriber, `verbatim_prompts`, and an init frame reporting `2.1.200`, when a host process runs a session, then the host's stderr holds the `verbatim_prompts is enabled, but` warning
+- [x] Given an init frame reporting a version other than `CLI_VERSION`, when a session runs, then no warning is logged or printed
+- [x] Given `CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK` set, when a session runs on a CLI that reports no version, then no warning is logged or printed
+- [x] Given two sessions connected in one process with the same shadowed `can_use_tool` configuration, when both connect, then the warning is emitted once
+- [x] Given a second configuration whose warning names another tool, when it connects in the same process, then its warning is emitted once too
+- [x] Given no global default subscriber and a shadowed configuration, when a host process connects, then the host's stderr holds the warning text
+- [x] Given no global default subscriber and a host whose stderr is closed, when a warning is due, then the session goes on without a panic
+- [x] The crate docs at `src/lib.rs:130-134` and `README.md` no longer say the crate warns on another CLI version, and say that warnings go to stderr when no global default subscriber is set
+- [x] `[behavior.untested-cli-version]` is removed, `[behavior.shadow-warning-per-session]` describes one warning per process per text, and the `parity/tests.toml` entries at `:1141` and of `test_repeat_shadowed_configs_dedupe_under_default_filter` name the tests of the fifth and seventh criteria
+- [x] In `parity/behaviors.toml`, rows TR66, TR67, TR68 and CT95 are `aligned` with `evidence` naming the tests of the first, fourth, fifth and seventh criteria
+- [x] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` for the printed warnings, the removed version warning and the shadowed warning
 
 ---
 
