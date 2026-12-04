@@ -9,6 +9,7 @@
 mod command;
 mod environment;
 pub(crate) mod framing;
+mod python_text;
 mod subprocess;
 
 use std::fmt;

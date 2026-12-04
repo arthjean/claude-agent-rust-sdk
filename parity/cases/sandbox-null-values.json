@@ -1,0 +1,12 @@
+{
+  "name": "sandbox-null-values",
+  "description": "JSON nulls in the sandbox option, in a key the crate does not model and in the items of a deny list: every SDK sends them as null.",
+  "scenario": "one-shot",
+  "options": {
+    "sandbox": {
+      "futureKey": null,
+      "filesystem": {"denyRead": ["/secret", null], "allowWrite": null}
+    }
+  },
+  "prompt": "Say hello"
+}

@@ -79,13 +79,16 @@ pub struct ClaudeAgentOptions {
     /// environment.
     pub env: IndexMap<String, String>,
     /// Additional CLI arguments, keyed by flag name without `--`. A `None`
-    /// value emits a bare flag.
+    /// value emits a bare flag. A value follows its flag as a separate
+    /// argument, unless it is longer than one character and starts with
+    /// `-`: it is then sent as `--flag=value`, so the CLI cannot read it as
+    /// a flag of its own.
     ///
     /// With a `sandbox` set, a `settings` entry is not sent as a flag of its
     /// own, because the CLI reads only the last `--settings` and would drop
     /// the merged value. When the `settings` option is unset, the entry's
-    /// value (inline JSON, or a file path relative to `cwd`) is the base the
-    /// sandbox is merged into; when it is set, the entry is ignored.
+    /// value must be inline JSON, the base the sandbox is merged into; when
+    /// it is set, the entry is ignored.
     pub extra_args: IndexMap<String, Option<String>>,
     /// Maximum number of bytes buffered for one message of CLI output.
     pub max_buffer_size: Option<usize>,
@@ -136,12 +139,26 @@ pub struct ClaudeAgentOptions {
     pub skills: Option<Skills>,
     /// Sandbox settings for command execution.
     ///
-    /// Merged into the `sandbox` block of the settings and sent as one
-    /// `--settings`: keys the option leaves unset (or sets to JSON `null`)
-    /// keep the settings' value, nested objects merge key by key, and the
-    /// deny lists (`filesystem.denyRead`, `filesystem.denyWrite`,
+    /// Merged into the `sandbox` block of the inline `settings` and sent as
+    /// one `--settings`: keys the option leaves unset keep the settings'
+    /// value, nested objects merge key by key, and the deny lists
+    /// (`filesystem.denyRead`, `filesystem.denyWrite`,
     /// `network.deniedDomains`, `credentials.files`, `credentials.envVars`)
-    /// gain the option's items. See `extra_args` for a `settings` entry.
+    /// gain the option's items. A JSON `null` the option holds (in
+    /// [`SandboxSettings::extra`] or a nested value) is sent as `null`, so it
+    /// replaces the settings' value.
+    ///
+    /// With `enabled: true`, the block sent holds `failIfUnavailable: true`
+    /// unless the option or the settings' `sandbox` block sets
+    /// `failIfUnavailable`: a CLI that cannot sandbox commands then stops
+    /// with an error instead of running them unsandboxed, as the TypeScript
+    /// SDK does.
+    ///
+    /// A `settings` file path (or, without `settings`, a file path in the
+    /// `settings` entry of `extra_args`) cannot be combined with this
+    /// option: connecting fails with [`ErrorKind::Config`](crate::ErrorKind)
+    /// before the CLI starts. Put the sandbox block in the settings file
+    /// instead, or pass the settings as inline JSON.
     pub sandbox: Option<SandboxSettings>,
     /// Plugins to load.
     pub plugins: Vec<SdkPluginConfig>,

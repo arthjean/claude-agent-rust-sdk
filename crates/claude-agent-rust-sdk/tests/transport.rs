@@ -74,82 +74,6 @@ async fn connect_after_close_starts_a_new_process() {
     assert!(wait_until_gone(second, Duration::from_secs(5)).await);
 }
 
-/// Writes `{}` into a named pipe once a reader has it open, trying for up
-/// to `limit`. Returns whether a reader took it.
-#[cfg(unix)]
-fn feed_pipe(pipe: &std::path::Path, limit: Duration) -> bool {
-    use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let deadline = std::time::Instant::now() + limit;
-    while std::time::Instant::now() < deadline {
-        let opened = std::fs::OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(pipe);
-        if let Ok(mut file) = opened {
-            return file.write_all(b"{}").is_ok();
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    false
-}
-
-/// Connects with a settings file that is a named pipe, which blocks its
-/// reader until a writer opens it, on a single-thread runtime whose only
-/// writer is a task of that runtime. A connect that reads the settings on
-/// the runtime thread never lets the writer run; a watchdog then feeds the
-/// pipe itself so the thread is released, and the test fails.
-#[cfg(unix)]
-#[test]
-fn connect_reads_the_settings_without_stalling_a_single_thread_runtime() {
-    let directory = tempfile::tempdir().unwrap();
-    let pipe = directory.path().join("settings.json");
-    let made = std::process::Command::new("mkfifo")
-        .arg(&pipe)
-        .status()
-        .unwrap();
-    assert!(made.success());
-    let options = stand_in_options()
-        .settings(pipe.to_string_lossy())
-        .sandbox(claude_agent_rust_sdk::SandboxSettings::new().enabled(true))
-        .build()
-        .unwrap();
-
-    let (done, finished) = std::sync::mpsc::channel();
-    let writer_pipe = pipe.clone();
-    let session = std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let writer_ran = runtime.block_on(async move {
-            let transport = SubprocessTransport::new(options);
-            let writer = async {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                tokio::task::spawn_blocking(move || feed_pipe(&writer_pipe, Duration::from_secs(5)))
-                    .await
-                    .unwrap()
-            };
-            let (connected, writer_ran) = tokio::join!(transport.connect(), writer);
-            connected.unwrap();
-            transport.close().await.unwrap();
-            writer_ran
-        });
-        let _ = done.send(writer_ran);
-    });
-
-    let outcome = finished.recv_timeout(Duration::from_secs(10));
-    if outcome.is_err() {
-        feed_pipe(&pipe, Duration::from_secs(5));
-    }
-    session.join().unwrap();
-    assert_eq!(
-        outcome,
-        Ok(true),
-        "reading the settings blocked the runtime thread, so its writer task never ran"
-    );
-}
-
 #[tokio::test]
 async fn an_empty_working_directory_runs_the_cli_in_the_current_directory() {
     let transport = SubprocessTransport::new(stand_in_options().cwd("").build().unwrap());
@@ -246,10 +170,7 @@ async fn the_child_environment_is_built_in_the_documented_order() {
     transport.close().await.unwrap();
 
     assert_eq!(reported["CLAUDE_CODE_ENTRYPOINT"], "sdk-cli");
-    assert_eq!(
-        reported["CLAUDE_AGENT_SDK_VERSION"],
-        claude_agent_rust_sdk::VERSION
-    );
+    assert_eq!(reported["CLAUDE_AGENT_SDK_VERSION"], "0.0.0");
     assert_eq!(reported["CLAUDECODE"], Value::Null);
     assert_eq!(
         reported["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"],
@@ -268,6 +189,47 @@ async fn the_child_environment_is_built_in_the_documented_order() {
     if std::env::var_os("CLAUDE_CODE_SDK_READS_SESSION_STATE").is_none() {
         assert_eq!(reported["CLAUDE_CODE_SDK_READS_SESSION_STATE"], "1");
     }
+}
+
+/// The environment the fake CLI received for `options`, reporting `names`.
+async fn reported_environment(
+    names: &[&str],
+    options: impl FnOnce(
+        claude_agent_rust_sdk::ClaudeAgentOptionsBuilder,
+    ) -> claude_agent_rust_sdk::ClaudeAgentOptionsBuilder,
+) -> Value {
+    let fake = Fake::new(json!({"report_env": names, "steps": [{"exit": 0}]}));
+    let transport = SubprocessTransport::new(options(fake.options()).build().unwrap());
+    transport.connect().await.unwrap();
+    let mut stream = transport.read_messages();
+    let reported = next_message(&mut stream).await["fake_env"].clone();
+    transport.close().await.unwrap();
+    reported
+}
+
+#[tokio::test]
+async fn an_sdk_version_in_the_env_option_reaches_the_cli() {
+    let reported = reported_environment(&["CLAUDE_AGENT_SDK_VERSION"], |options| {
+        options.env_var("CLAUDE_AGENT_SDK_VERSION", "custom")
+    })
+    .await;
+    assert_eq!(reported["CLAUDE_AGENT_SDK_VERSION"], "custom");
+}
+
+#[tokio::test]
+async fn the_cli_never_searches_its_working_directory_for_executables_by_default() {
+    let reported =
+        reported_environment(&["NoDefaultCurrentDirectoryInExePath"], |options| options).await;
+    assert_eq!(reported["NoDefaultCurrentDirectoryInExePath"], "1");
+}
+
+#[tokio::test]
+async fn the_env_option_can_set_the_current_directory_search_variable() {
+    let reported = reported_environment(&["NoDefaultCurrentDirectoryInExePath"], |options| {
+        options.env_var("NoDefaultCurrentDirectoryInExePath", "0")
+    })
+    .await;
+    assert_eq!(reported["NoDefaultCurrentDirectoryInExePath"], "0");
 }
 
 #[tokio::test]

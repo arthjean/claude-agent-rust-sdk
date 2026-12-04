@@ -3,6 +3,18 @@
 //! The arguments differ from the upstream Python SDK in deliberate ways,
 //! each recorded in `parity/differences.toml`:
 //!
+//! - every typed option value is bound to its flag in one argument,
+//!   `--flag=value`, as the TypeScript SDK sends it: CLI 2.1.335 scans its
+//!   raw arguments for flags such as `--ignore-persisted-trust`, so a value
+//!   sent as a separate argument could switch one on. Python sends two
+//!   arguments. The exceptions keep two arguments: the fixed `stream-json`
+//!   values of `--output-format` and `--input-format`, the system prompt
+//!   (which the TypeScript SDK sends in the initialize request), and the
+//!   JSON-or-path flags `--settings`, `--mcp-config` and
+//!   `--system-prompt-file` and the extra args, whose value goes in the
+//!   equals form only when it is longer than one character and starts with
+//!   `-`, so a lone `-` stays a separate argument (TypeScript's rule, which
+//!   Python's comment says it mirrors);
 //! - the `sandbox` option is merged into the `sandbox` block of the
 //!   settings, key by key, where upstream replaces the whole block, so a
 //!   restriction written in the settings still applies; and with no
@@ -12,6 +24,15 @@
 //!   upstream branch `fix/merge-sandbox-settings` (`2d18c32`), not yet on an
 //!   upstream tag (the `[wire.sandbox-merge-*]` and
 //!   `[wire.sandbox-extra-args-*]` entries);
+//! - an enabled sandbox gets `failIfUnavailable: true` unless the option or
+//!   the settings set it, and a settings file path combined with the
+//!   `sandbox` option is refused before the CLI starts, as the TypeScript
+//!   SDK does: both fail closed on a security control, where Python lets
+//!   the CLI run commands unsandboxed;
+//! - `max_thinking_tokens` 0 with no `thinking` option sends
+//!   `--thinking=disabled`, as TypeScript does, which an inherited
+//!   `MAX_THINKING_TOKENS` cannot override, where Python sends
+//!   `--max-thinking-tokens 0`;
 //! - a stdio MCP server is written without its `type` key, which the CLI
 //!   reads as stdio when missing (`[wire.stdio-server-type-key]`);
 //! - with the default [`McpServersDelivery::Initialize`](crate::McpServersDelivery),
@@ -20,14 +41,19 @@
 //!   them from the initialize request, as the TypeScript SDK does since
 //!   0.3.333, and their secrets stay off the command line
 //!   (`[wire.mcp-servers-over-initialize-*]`);
-//! - the budget is written in the shortest round-trip form of `f64`
-//!   (`[wire.budget-exponent-spelling]`, `[wire.budget-integer-spelling]`).
+//! - a whole-dollar budget is written as a float (`5.0`), since the option
+//!   is an `f64`, where Python writes the `int` it was given
+//!   (`[wire.budget-integer-spelling]`).
+//!
+//! Values are otherwise written as Python writes them: the budget as
+//! `str(float)` writes it, and the JSON of `--mcp-config`, `--json-schema`
+//! and a merged `--settings` as `json.dumps` writes it.
 
-use std::ffi::OsString;
-use std::path::Path;
+use std::ffi::{OsStr, OsString};
 
 use serde_json::{Map, Value};
 
+use super::python_text;
 use crate::cli::Platform;
 use crate::error::{Error, Result};
 use crate::json_map::RemoveKey;
@@ -52,7 +78,9 @@ pub(crate) fn build_arguments(
         None => arguments.pair("--system-prompt", ""),
         Some(SystemPrompt::Text(text)) => arguments.pair("--system-prompt", text),
         Some(SystemPrompt::Custom(custom)) => arguments.pair("--system-prompt", &custom.prompt),
-        Some(SystemPrompt::File(file)) => arguments.pair("--system-prompt-file", &file.path),
+        Some(SystemPrompt::File(file)) => {
+            arguments.unless_dashed("--system-prompt-file", &file.path);
+        }
         Some(SystemPrompt::Preset(preset)) => {
             if let Some(append) = &preset.append {
                 arguments.pair("--append-system-prompt", append);
@@ -62,46 +90,46 @@ pub(crate) fn build_arguments(
 
     match &options.tools {
         None => {}
-        Some(Tools::List(names)) => arguments.pair("--tools", names.join(",")),
-        Some(Tools::Preset(_)) => arguments.pair("--tools", "default"),
+        Some(Tools::List(names)) => arguments.bound("--tools", names.join(",")),
+        Some(Tools::Preset(_)) => arguments.bound("--tools", "default"),
     }
 
     let (allowed_tools, setting_sources) = apply_skills_defaults(options)?;
     if !allowed_tools.is_empty() {
-        arguments.pair("--allowedTools", allowed_tools.join(","));
+        arguments.bound("--allowedTools", allowed_tools.join(","));
     }
 
     if let Some(max_turns) = options.max_turns.filter(|turns| *turns != 0) {
-        arguments.pair("--max-turns", max_turns.to_string());
+        arguments.bound("--max-turns", max_turns.to_string());
     }
     if let Some(budget) = options.max_budget_usd {
-        arguments.pair("--max-budget-usd", format!("{budget:?}"));
+        arguments.bound("--max-budget-usd", python_text::float(budget));
     }
     if !options.disallowed_tools.is_empty() {
-        arguments.pair("--disallowedTools", options.disallowed_tools.join(","));
+        arguments.bound("--disallowedTools", options.disallowed_tools.join(","));
     }
     if let Some(task_budget) = &options.task_budget {
-        arguments.pair("--task-budget", task_budget.total.to_string());
+        arguments.bound("--task-budget", task_budget.total.to_string());
     }
     if let Some(model) = non_empty(options.model.as_deref()) {
-        arguments.pair("--model", model);
+        arguments.bound("--model", model);
     }
     if let Some(model) = non_empty(options.fallback_model.as_deref()) {
-        arguments.pair("--fallback-model", model);
+        arguments.bound("--fallback-model", model);
     }
     if !options.betas.is_empty() {
         let betas: Vec<&str> = options.betas.iter().map(|beta| beta.as_str()).collect();
-        arguments.pair("--betas", betas.join(","));
+        arguments.bound("--betas", betas.join(","));
     }
     let prompt_tool = non_empty(options.permission_prompt_tool_name.as_deref())
         .or_else(|| options.can_use_tool.is_some().then_some("stdio"));
     if let Some(tool) = prompt_tool {
-        arguments.pair("--permission-prompt-tool", tool);
+        arguments.bound("--permission-prompt-tool", tool);
     }
     if let Some(mode) = &options.permission_mode
         && !mode.as_str().is_empty()
     {
-        arguments.pair("--permission-mode", mode.as_str());
+        arguments.bound("--permission-mode", mode.as_str());
     }
     if options.continue_conversation {
         arguments.flag("--continue");
@@ -119,12 +147,11 @@ pub(crate) fn build_arguments(
     if let Some(settings) = build_settings_value(options)?
         && !settings.is_empty()
     {
-        arguments.pair("--settings", settings);
+        arguments.unless_dashed("--settings", settings);
     }
 
     for directory in &options.add_dirs {
-        arguments.flag("--add-dir");
-        arguments.flag(directory.as_os_str());
+        arguments.bound("--add-dir", directory);
     }
 
     match &options.mcp_servers {
@@ -132,7 +159,7 @@ pub(crate) fn build_arguments(
             let split = options.mcp_servers.split(options.mcp_servers_delivery);
             if !split.argv.is_empty() {
                 let config = serde_json::json!({ "mcpServers": split.argv });
-                arguments.pair("--mcp-config", config.to_string());
+                arguments.unless_dashed("--mcp-config", python_text::json(&config));
             }
             if !split.initialize.is_empty() {
                 arguments.flag("--await-initialize");
@@ -140,13 +167,12 @@ pub(crate) fn build_arguments(
         }
         McpServers::Json(json) => {
             if !json.is_empty() {
-                arguments.pair("--mcp-config", json);
+                arguments.unless_dashed("--mcp-config", json);
             }
         }
         McpServers::Path(path) => {
             if !path.as_os_str().is_empty() {
-                arguments.flag("--mcp-config");
-                arguments.flag(path.as_os_str());
+                arguments.unless_dashed("--mcp-config", path);
             }
         }
     }
@@ -183,7 +209,7 @@ pub(crate) fn build_arguments(
 
     for plugin in &options.plugins {
         match &plugin.kind {
-            SdkPluginType::Local => arguments.pair("--plugin-dir", &plugin.path),
+            SdkPluginType::Local => arguments.bound("--plugin-dir", &plugin.path),
             other => {
                 return Err(Error::config(format!("Unsupported plugin type: {other}")));
             }
@@ -196,44 +222,43 @@ pub(crate) fn build_arguments(
         }
         match value {
             None => arguments.flag(format!("--{flag}")),
-            Some(value) if value.starts_with('-') => arguments.flag(format!("--{flag}={value}")),
-            Some(value) => arguments.pair(format!("--{flag}"), value),
+            Some(value) => arguments.unless_dashed(&format!("--{flag}"), value),
         }
     }
 
     match &options.thinking {
         Some(ThinkingConfig::Adaptive { display }) => {
-            arguments.pair("--thinking", "adaptive");
+            arguments.bound("--thinking", "adaptive");
             if let Some(display) = display {
-                arguments.pair("--thinking-display", display.as_str());
+                arguments.bound("--thinking-display", display.as_str());
             }
         }
         Some(ThinkingConfig::Enabled {
             budget_tokens,
             display,
         }) => {
-            arguments.pair("--max-thinking-tokens", budget_tokens.to_string());
+            arguments.bound("--max-thinking-tokens", budget_tokens.to_string());
             if let Some(display) = display {
-                arguments.pair("--thinking-display", display.as_str());
+                arguments.bound("--thinking-display", display.as_str());
             }
         }
-        Some(ThinkingConfig::Disabled) => arguments.pair("--thinking", "disabled"),
-        None => {
-            if let Some(tokens) = options.max_thinking_tokens {
-                arguments.pair("--max-thinking-tokens", tokens.to_string());
-            }
-        }
+        Some(ThinkingConfig::Disabled) => arguments.bound("--thinking", "disabled"),
+        None => match options.max_thinking_tokens {
+            Some(0) => arguments.bound("--thinking", "disabled"),
+            Some(tokens) => arguments.bound("--max-thinking-tokens", tokens.to_string()),
+            None => {}
+        },
     }
 
     if let Some(effort) = &options.effort {
-        arguments.pair("--effort", effort.as_str());
+        arguments.bound("--effort", effort.as_str());
     }
 
     if let Some(Value::Object(format)) = &options.output_format
         && format.get("type").and_then(Value::as_str) == Some("json_schema")
         && let Some(schema) = format.get("schema").filter(|schema| !schema.is_null())
     {
-        arguments.pair("--json-schema", schema.to_string());
+        arguments.bound("--json-schema", python_text::json(schema));
     }
 
     arguments.pair("--input-format", "stream-json");
@@ -248,9 +273,35 @@ impl Arguments {
         self.0.push(flag.into());
     }
 
+    /// Two arguments: the flag, then its value. Kept for the fixed
+    /// `stream-json` values and the system prompt, which the control epic
+    /// moves to the initialize request.
     fn pair(&mut self, flag: impl Into<OsString>, value: impl Into<OsString>) {
         self.0.push(flag.into());
         self.0.push(value.into());
+    }
+
+    /// One argument, `--flag=value`, so the CLI can never read the value as
+    /// a flag of its own (its raw-argument scans included).
+    fn bound(&mut self, flag: &str, value: impl AsRef<OsStr>) {
+        let mut argument = OsString::from(flag);
+        argument.push("=");
+        argument.push(value);
+        self.0.push(argument);
+    }
+
+    /// The rule of the TypeScript SDK's `ib` for the JSON-or-path flags and
+    /// the extra args: two arguments, unless the value is longer than one
+    /// character and starts with `-`, which then goes in the equals form. A
+    /// lone `-` stays a separate argument, the stdin convention.
+    fn unless_dashed(&mut self, flag: &str, value: impl AsRef<OsStr>) {
+        let value = value.as_ref();
+        let bytes = value.as_encoded_bytes();
+        if bytes.len() > 1 && bytes.first() == Some(&b'-') {
+            self.bound(flag, value);
+        } else {
+            self.pair(flag, value);
+        }
     }
 }
 
@@ -322,7 +373,7 @@ pub(crate) fn validate_skill_name(name: &str) -> Result<()> {
             "Invalid skill name '*': use Skills::All to enable every skill.",
         ));
     }
-    if name.ends_with(":*") || name.ends_with(" *") {
+    if name.ends_with(":*") || name.ends_with(" *") || name.ends_with("__*") {
         return Err(Error::config(format!(
             "Invalid skill name {name:?}: wildcard-suffix names are not allowed; list each skill \
              by its exact name."
@@ -385,6 +436,12 @@ pub(crate) fn reject_cmd_metacharacters(
 /// `extra_args` is the base, and [`build_arguments`] does not send it as a
 /// flag of its own: the CLI reads only the last `--settings`, so a second
 /// one would replace the merged value.
+///
+/// A base that is not inline JSON is a settings file path, which cannot be
+/// combined with the `sandbox` option: the pair is refused before the CLI
+/// starts, and the file is not read, as the TypeScript SDK 0.3.335 does.
+/// Python reads the file and replaces its whole `sandbox` block, so a
+/// `failIfUnavailable` the file sets is dropped without a word.
 fn build_settings_value(options: &ClaudeAgentOptions) -> Result<Option<String>> {
     let Some(sandbox) = &options.sandbox else {
         return Ok(options.settings.clone());
@@ -400,27 +457,28 @@ fn build_settings_value(options: &ClaudeAgentOptions) -> Result<Option<String>> 
         Some(inline) if inline.starts_with('{') && inline.ends_with('}') => {
             parse_settings_object(inline).map_err(settings_error)?
         }
-        Some(path) => {
-            let path = options
-                .cwd
-                .as_deref()
-                .unwrap_or_else(|| Path::new(""))
-                .join(path);
-            let text = std::fs::read_to_string(&path)
-                .map_err(|error| settings_error(format!("{}: {error}", path.display())))?;
-            let text = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(&text);
-            parse_settings_object(text).map_err(settings_error)?
+        Some(_) => {
+            return Err(Error::config(
+                "Cannot use both a settings file path and the sandbox option: settings names a \
+                 file, and sandbox would replace its sandbox block. Put the sandbox \
+                 configuration in the settings file, or pass settings as inline JSON.",
+            ));
         }
     };
     let sandbox =
         serde_json::to_value(sandbox).map_err(|error| settings_error(error.to_string()))?;
-    let Value::Object(sandbox) = without_null(sandbox) else {
+    let Value::Object(sandbox) = sandbox else {
         return Err(settings_error("sandbox must be a JSON object".to_owned()));
     };
+    let enabled = sandbox.get("enabled") == Some(&Value::Bool(true));
     let slot = settings.entry("sandbox").or_insert(Value::Null);
     let base = std::mem::take(slot);
-    *slot = Value::Object(merge_sandbox_settings(base, sandbox));
-    Ok(Some(Value::Object(settings).to_string()))
+    let mut merged = merge_sandbox_settings(base, sandbox);
+    if enabled && !merged.contains_key("failIfUnavailable") {
+        merged.insert("failIfUnavailable".to_owned(), Value::Bool(true));
+    }
+    *slot = Value::Object(merged);
+    Ok(Some(python_text::json(&Value::Object(settings))))
 }
 
 /// Lists of a sandbox block, by dotted path, that the `sandbox` option adds
@@ -443,36 +501,20 @@ const SANDBOX_COMBINED_LISTS: [&str; 5] = [
 /// certificate and key pair, which must not mix halves from two places.
 const SANDBOX_REPLACED_WHOLE: [&str; 2] = ["ripgrep", "network.tlsTerminate"];
 
-/// Copies a value of the `sandbox` option without its `null`s: a `null` key
-/// is unset at any depth, and a `null` list item is dropped.
-fn without_null(value: Value) -> Value {
-    match value {
-        Value::Object(map) => Value::Object(
-            map.into_iter()
-                .filter(|(_, value)| !value.is_null())
-                .map(|(key, value)| (key, without_null(value)))
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(
-            items
-                .into_iter()
-                .filter(|item| !item.is_null())
-                .map(without_null)
-                .collect(),
-        ),
-        other => other,
-    }
-}
-
-/// Returns `base` followed by `option`, dropping repeated strings and
-/// keeping every other item, such as credential objects.
+/// Returns `base` followed by `option`, dropping a repeated string, number,
+/// boolean or `null` (the items a JavaScript `Set` folds) and keeping every
+/// object and list, such as credential objects.
 fn combine_sandbox_lists(base: Vec<Value>, option: Vec<Value>) -> Vec<Value> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen: Vec<Value> = Vec::new();
     base.into_iter()
         .chain(option)
         .filter(|item| match item {
-            Value::String(text) => seen.insert(text.clone()),
-            _ => true,
+            Value::Object(_) | Value::Array(_) => true,
+            scalar if seen.contains(scalar) => false,
+            scalar => {
+                seen.push(scalar.clone());
+                true
+            }
         })
         .collect()
 }

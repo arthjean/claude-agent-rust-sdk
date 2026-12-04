@@ -453,7 +453,10 @@ async fn client_options_reach_the_cli_process() {
             .unwrap_or_else(|| panic!("no {flag} in {arguments:?}"));
         arguments[position + 1].clone()
     };
-    assert_eq!(value_of("--allowedTools"), "Read,Write");
+    assert!(
+        arguments.contains(&"--allowedTools=Read,Write".to_owned()),
+        "{arguments:?}"
+    );
     assert_eq!(value_of("--system-prompt"), "Be helpful");
     assert_eq!(
         init["fake_env"]["PWD"].as_str(),

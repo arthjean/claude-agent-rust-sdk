@@ -40,19 +40,267 @@ typescript = '"{typescript_version}"'
 category = "deliberate"
 reason = "Each SDK sends its own package version (subprocess_cli.py:769 sends __version__). The numbers overlap (both SDKs are at 0.2.x), but CLI 2.1.329 never reads the version alone: it writes `agent-sdk/<version>` into the User-Agent right after the entrypoint, so a request reads `sdk-rs, agent-sdk/0.2.0` against `sdk-py, agent-sdk/0.2.186`, and only tests whether the variable is set elsewhere. A prefixed version would break any reader that parses it as semver, for no gain."
 
-[wire.budget-exponent-spelling]
+[wire.equals-form-add-dir]
+case = "*"
+location = "arg --add-dir (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-allowedtools]
+case = "*"
+location = "arg --allowedTools (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-betas]
+case = "*"
+location = "arg --betas (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-disallowedtools]
+case = "*"
+location = "arg --disallowedTools (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-effort]
+case = "*"
+location = "arg --effort (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-fallback-model]
+case = "*"
+location = "arg --fallback-model (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-json-schema]
+case = "*"
+location = "arg --json-schema (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-max-budget-usd]
+case = "*"
+location = "arg --max-budget-usd (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-max-thinking-tokens]
+case = "*"
+location = "arg --max-thinking-tokens (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-max-turns]
+case = "*"
+location = "arg --max-turns (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-model]
+case = "*"
+location = "arg --model (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-permission-mode]
+case = "*"
+location = "arg --permission-mode (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-permission-prompt-tool]
+case = "*"
+location = "arg --permission-prompt-tool (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-plugin-dir]
+case = "*"
+location = "arg --plugin-dir (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-task-budget]
+case = "*"
+location = "arg --task-budget (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-thinking]
+case = "*"
+location = "arg --thinking (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-thinking-display]
+case = "*"
+location = "arg --thinking-display (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.equals-form-tools]
+case = "*"
+location = "arg --tools (form)"
+python = '"separate"'
+rust = '"equals"'
+typescript = '"equals"'
+category = "deliberate"
+reason = "Rust binds the value to the flag in one argument, as TypeScript 0.3.335 does (`sdk.mjs` `it`); Python sends two arguments. CLI 2.1.335 scans its raw arguments (`process.argv.includes(\"--ignore-persisted-trust\")`, `--agent-teams`), so a value sent as a separate argument that equals such a flag switches it on, which the equals form never does. Row TR2 (R1)."
+rows = ["TR2"]
+
+[wire.extra-arg-lone-dash-form]
+case = "extra-arg-lone-dash"
+location = "arg --input (form)"
+python = '"equals"'
+rust = '"separate"'
+typescript = '"separate"'
+category = "deliberate"
+reason = "An extra arg whose value is a lone `-` goes as a separate argument, the stdin convention: TypeScript 0.3.335 binds a dash-leading value only when it is longer than one character (`sdk.mjs` `function ib(e,t){let n=String(t);if(n.length>1`), and Python binds every dash-leading value. Python's own comment says the guard mirrors TypeScript's (subprocess_cli.py:695-700), so row TR19 follows TypeScript (R3a)."
+rows = ["TR19"]
+
+[wire.sandbox-fail-if-unavailable]
+case = "*"
+location = "arg --settings /sandbox/failIfUnavailable"
+rust = 'true'
+typescript = 'true'
+category = "deliberate"
+reason = "An enabled sandbox that neither the option nor the settings' sandbox block sets failIfUnavailable on gets failIfUnavailable: true, as TypeScript 0.3.335 adds it (`sdk.mjs` `if(t.enabled===!0&&s.failIfUnavailable===void 0)s.failIfUnavailable=!0`), so a CLI that cannot sandbox commands stops (`Sandbox required but unavailable` in CLI 2.1.335) instead of running them unsandboxed; Python adds nothing. TS fails closed on a security control: row TR24 and its theme D20 (R3c)."
+rows = ["TR24"]
+
+[wire.no-current-directory-search]
+case = "*"
+location = "env NoDefaultCurrentDirectoryInExePath"
+rust = '"1"'
+typescript = '"1"'
+category = "deliberate"
+reason = "Rust sets NoDefaultCurrentDirectoryInExePath=1 for the CLI on every platform, as TypeScript 0.3.335 sets it in its own process at load (`sdk.mjs` `process.env.NoDefaultCurrentDirectoryInExePath=\"1\"`), so on Windows neither the CLI nor its children run an executable found in their working directory before PATH; CLI 2.1.335 sets it for its own children too. Python sets nothing. Row D05 (R3c)."
+rows = ["D05"]
+
+[wire.env-option-sdk-version]
+case = "env-overrides-sdk-version"
+location = "env CLAUDE_AGENT_SDK_VERSION"
+python = '"{upstream_version}"'
+rust = '"custom"'
+typescript = '"custom"'
+category = "deliberate"
+reason = "A CLAUDE_AGENT_SDK_VERSION the program sets in the env option reaches the CLI, as in TypeScript 0.3.335 (`sdk.mjs` `if(!Nt.CLAUDE_AGENT_SDK_VERSION)`); Python replaces it with its own version (subprocess_cli.py:769). The side that keeps program data decides: row TR36 (R3b). An inherited value is still replaced, as both references replace it."
+rows = ["TR36"]
+
+[wire.thinking-tokens-zero-flag]
+case = "thinking-tokens-zero"
+location = "arg --thinking"
+rust = '"disabled"'
+typescript = '"disabled"'
+category = "deliberate"
+reason = "max_thinking_tokens 0 with no thinking option sends --thinking=disabled, as TypeScript 0.3.335 does (`sdk.mjs` `Yu=ls===0?{type:\"disabled\"}`): CLI 2.1.335 lets an inherited MAX_THINKING_TOKENS override --max-thinking-tokens (`process.env.MAX_THINKING_TOKENS?U_(process.env.MAX_THINKING_TOKENS):e.maxThinkingTokens`) but not --thinking disabled. Python sends --max-thinking-tokens 0 (subprocess_cli.py:721-724). Row TR15 (R1)."
+rows = ["TR15"]
+
+[wire.thinking-tokens-zero-no-budget-flag]
+case = "thinking-tokens-zero"
+location = "arg --max-thinking-tokens"
+python = '"0"'
+category = "deliberate"
+reason = "The other half of thinking-tokens-zero-flag: Rust and TypeScript send --thinking=disabled in place of Python's --max-thinking-tokens 0, which an inherited MAX_THINKING_TOKENS overrides in CLI 2.1.335. Row TR15 (R1)."
+rows = ["TR15"]
+
+[wire.ts-budget-exponent-spelling]
 case = "budget-in-exponent-form"
 location = "arg --max-budget-usd"
 python = '"1e-05"'
-rust = '"1e-5"'
-category = "deliberate"
-reason = "Python writes the budget with str() (subprocess_cli.py:563), Rust with the shortest round-trip form of f64. The two agree for fractional amounts and differ in exponent form and for a whole number (next entry); the CLI parses each spelling to the same number."
+rust = '"1e-05"'
+typescript = '"0.00001"'
+category = "typescript-differs"
+reason = "Rust writes the budget as Python's str() writes a float (subprocess_cli.py:562-563); TypeScript writes the JavaScript number text. The CLI parses both to the same number; row TR10 (R3d) keeps Python's text."
+rows = ["TR10"]
+
+[wire.ts-budget-float-spelling]
+case = "every-cli-option"
+location = "arg --max-budget-usd"
+python = '"2.0"'
+rust = '"2.0"'
+typescript = '"2"'
+category = "typescript-differs"
+reason = "Rust writes the budget as Python's str() writes a float (subprocess_cli.py:562-563), so 2.0 keeps its `.0`; TypeScript writes the JavaScript number text. The CLI parses both to the same number; row TR10 (R3d) keeps Python's text."
+rows = ["TR10"]
 
 [wire.budget-integer-spelling]
 case = "budget-as-integer"
 location = "arg --max-budget-usd"
 python = '"5"'
 rust = '"5.0"'
+typescript = '"5"'
 category = "deliberate"
 reason = "Rust types the budget as `f64`, so a whole-dollar amount is written as a float, where Python writes the `int` it was given with str(). The CLI parses both to the same number."
 
@@ -193,6 +441,36 @@ category = "rust-more-robust"
 ref = "src/claude_agent_sdk/_internal/message_parser.py:168-209"
 anchor = 'match block["type"]:'
 reason = "A content block of a type this version does not know is kept as `ContentBlock::Unknown`, where the Python parser drops it from the list: a newer CLI must not make an older program lose data."
+
+[behavior.sandbox-with-settings-file-refused]
+summary = "A `sandbox` option combined with `settings` given as a file path"
+python = "The file is read (relative to `cwd`, byte-order mark tolerated) and its whole `sandbox` block replaced by the option, so a key the file's block sets, such as `failIfUnavailable`, is dropped without a word."
+rust = "Refused with `ErrorKind::Config` before the CLI starts, whether the path comes from `settings` or from the `settings` entry of `extra_args`; the file is not read."
+ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:465-471"
+anchor = 'path.read_text(encoding="utf-8-sig")'
+category = "deliberate"
+reason = "R3(c): TypeScript 0.3.335 refuses the pair (`sdk.mjs` `Cannot use both a settings file path and the sandbox option.`). TS fails closed on a security control: a sandbox block written in the file is never replaced behind the program's back."
+test = "crates/claude-agent-rust-sdk/tests/command.rs::sandbox_with_a_settings_file_path_is_refused_before_the_cli_starts"
+
+[behavior.double-underscore-wildcard-skill-refused]
+summary = "A skill name ending in `__*`"
+python = "Accepted and sent as `Skill(x__*)`, a rule the CLI reads as a wildcard over every tool of an MCP server."
+rust = "Refused with `ErrorKind::Config` as a wildcard-suffix name, before the CLI starts."
+ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:153"
+anchor = 'name.endswith(":*") or name.endswith(" *")'
+category = "deliberate"
+reason = "R3(c): TypeScript 0.3.335 refuses it with `:*` and ` *` (`sdk.mjs` `e.endsWith(\"__*\")`), so a skill name never widens a permission rule."
+test = "crates/claude-agent-rust-sdk/tests/command.rs::a_skill_name_with_a_double_underscore_wildcard_suffix_is_refused"
+
+[behavior.windows-store-resume-credentials]
+summary = "On Windows, a resume from a session store, which points `CLAUDE_CONFIG_DIR` at a temporary directory"
+python = "Sets only `CLAUDE_CONFIG_DIR`, and copies the credentials, redacted, into the temporary directory."
+rust = "Also sets `CLAUDE_SECURESTORAGE_CONFIG_DIR` to the caller's config directory (the `env` option's value, then the process's, then the `CLAUDE_CONFIG_DIR` of the `env` option, then of the process, else `\"\"`, which CLI 2.1.335 reads as `~/.claude`), so the CLI keeps reading the caller's credential store."
+ref = "src/claude_agent_sdk/_internal/session_resume.py:82-91"
+anchor = '"CLAUDE_CONFIG_DIR": str(materialized.config_dir)'
+category = "deliberate"
+reason = "R3(b): TypeScript 0.3.335 sets it (`sdk.mjs` `Nt.CLAUDE_SECURESTORAGE_CONFIG_DIR=`), so the credentials the program's config directory holds stay usable after a store resume, where Python's redacted copy drops the refresh token."
+test = "crates/claude-agent-rust-sdk/tests/session_resume.rs::a_windows_store_resume_keeps_the_credentials_of_the_config_dir_option @windows"
 
 [behavior.control-error-null-text]
 summary = "A control error response whose `error` is `null` or not a string"
@@ -1004,14 +1282,6 @@ category = "typescript-differs"
 reason = "TypeScript sets BUN_ENABLE_CRASH_REPORTING=0 for the CLI unless the caller set it (sdk.mjs `c.BUN_ENABLE_CRASH_REPORTING=\"0\"`); Python and Rust leave it unset. Row TR39 (R3d) keeps Python's environment."
 rows = ["TR39"]
 
-[wire.ts-no-current-directory-in-path-nodefaultcurrentdirectoryinexepath]
-case = "*"
-location = "env NoDefaultCurrentDirectoryInExePath"
-typescript = '"1"'
-category = "typescript-differs"
-reason = "TypeScript sets NoDefaultCurrentDirectoryInExePath=1 in its own process when it is imported, so the CLI inherits it; Python and Rust do not set it. Row D05 (R3c) is a gap: US-105 makes Rust set it for the CLI and rewrites this entry."
-rows = ["D05"]
-
 [wire.ts-claudecode-passed-on-claudecode]
 case = "inherited-environment"
 location = "env CLAUDECODE"
@@ -1128,498 +1398,6 @@ typescript = '["request_id","type","request"]'
 category = "typescript-differs"
 reason = "TypeScript writes `request_id` before `type` in its control requests (sdk.mjs `let s={request_id:o,type:\"control_request\",request:e`); Python and Rust write `type` first. The CLI reads the frame by key; row CT24 (R3d) keeps Python's order. TypeScript's random id itself is normalized (parity/README.md, Normalization)."
 rows = ["CT24"]
-
-[wire.ts-equals-form-max-budget-usd-equals]
-case = "budget-as-integer"
-location = "arg --max-budget-usd="
-typescript = '"5"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-max-budget-usd-equals-2]
-case = "budget-in-exponent-form"
-location = "arg --max-budget-usd="
-typescript = '"0.00001"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-permission-prompt-tool]
-case = "*"
-location = "arg --permission-prompt-tool"
-python = '"stdio"'
-rust = '"stdio"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-permission-prompt-tool-equals]
-case = "*"
-location = "arg --permission-prompt-tool="
-typescript = '"stdio"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-add-dir]
-case = "every-cli-option"
-location = "arg --add-dir"
-python = '"<work>/extra"'
-rust = '"<work>/extra"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-add-dir-1]
-case = "every-cli-option"
-location = "arg --add-dir[1]"
-python = '"<work>/more"'
-rust = '"<work>/more"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-add-dir-equals]
-case = "every-cli-option"
-location = "arg --add-dir="
-typescript = '"<work>/extra"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-add-dir-equals-1]
-case = "every-cli-option"
-location = "arg --add-dir=[1]"
-typescript = '"<work>/more"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-allowedtools]
-case = "every-cli-option"
-location = "arg --allowedTools"
-python = '"Read,Bash(git status)"'
-rust = '"Read,Bash(git status)"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-allowedtools-equals]
-case = "every-cli-option"
-location = "arg --allowedTools="
-typescript = '"Read,Bash(git status)"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-disallowedtools]
-case = "every-cli-option"
-location = "arg --disallowedTools"
-python = '"Write,WebFetch"'
-rust = '"Write,WebFetch"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-disallowedtools-equals]
-case = "every-cli-option"
-location = "arg --disallowedTools="
-typescript = '"Write,WebFetch"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-effort]
-case = "every-cli-option"
-location = "arg --effort"
-python = '"high"'
-rust = '"high"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-effort-equals]
-case = "every-cli-option"
-location = "arg --effort="
-typescript = '"high"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-fallback-model]
-case = "every-cli-option"
-location = "arg --fallback-model"
-python = '"claude-haiku-5-5"'
-rust = '"claude-haiku-5-5"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-fallback-model-equals]
-case = "every-cli-option"
-location = "arg --fallback-model="
-typescript = '"claude-haiku-5-5"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-json-schema]
-case = "every-cli-option"
-location = "arg --json-schema"
-python = '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}'
-rust = '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-json-schema-equals]
-case = "every-cli-option"
-location = "arg --json-schema="
-typescript = '{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-max-budget-usd]
-case = "every-cli-option"
-location = "arg --max-budget-usd"
-python = '"2.0"'
-rust = '"2.0"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-max-budget-usd-equals-3]
-case = "every-cli-option"
-location = "arg --max-budget-usd="
-typescript = '"2"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-max-thinking-tokens]
-case = "every-cli-option"
-location = "arg --max-thinking-tokens"
-python = '"2048"'
-rust = '"2048"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-max-thinking-tokens-equals]
-case = "every-cli-option"
-location = "arg --max-thinking-tokens="
-typescript = '"2048"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-max-turns]
-case = "every-cli-option"
-location = "arg --max-turns"
-python = '"3"'
-rust = '"3"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-max-turns-equals]
-case = "every-cli-option"
-location = "arg --max-turns="
-typescript = '"3"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-model]
-case = "every-cli-option"
-location = "arg --model"
-python = '"claude-sonnet-5-5"'
-rust = '"claude-sonnet-5-5"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-model-equals]
-case = "every-cli-option"
-location = "arg --model="
-typescript = '"claude-sonnet-5-5"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-permission-mode]
-case = "every-cli-option"
-location = "arg --permission-mode"
-python = '"acceptEdits"'
-rust = '"acceptEdits"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-permission-mode-equals]
-case = "every-cli-option"
-location = "arg --permission-mode="
-typescript = '"acceptEdits"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-tools]
-case = "every-cli-option"
-location = "arg --tools"
-python = '"Read,Bash"'
-rust = '"Read,Bash"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-tools-equals]
-case = "every-cli-option"
-location = "arg --tools="
-typescript = '"Read,Bash"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-betas]
-case = "every-other-cli-option"
-location = "arg --betas"
-python = '"context-1m-2025-08-07"'
-rust = '"context-1m-2025-08-07"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-betas-equals]
-case = "every-other-cli-option"
-location = "arg --betas="
-typescript = '"context-1m-2025-08-07"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-max-thinking-tokens-2]
-case = "every-other-cli-option"
-location = "arg --max-thinking-tokens"
-python = '"4096"'
-rust = '"4096"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-max-thinking-tokens-equals-2]
-case = "every-other-cli-option"
-location = "arg --max-thinking-tokens="
-typescript = '"4096"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-permission-prompt-tool-2]
-case = "every-other-cli-option"
-location = "arg --permission-prompt-tool"
-python = '"mcp__auth__approve"'
-rust = '"mcp__auth__approve"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-permission-prompt-tool-equals-2]
-case = "every-other-cli-option"
-location = "arg --permission-prompt-tool="
-typescript = '"mcp__auth__approve"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-plugin-dir]
-case = "every-other-cli-option"
-location = "arg --plugin-dir"
-python = '"<work>/plugins/one"'
-rust = '"<work>/plugins/one"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-plugin-dir-1]
-case = "every-other-cli-option"
-location = "arg --plugin-dir[1]"
-python = '"<work>/plugins/two"'
-rust = '"<work>/plugins/two"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-plugin-dir-equals]
-case = "every-other-cli-option"
-location = "arg --plugin-dir="
-typescript = '"<work>/plugins/one"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-plugin-dir-equals-1]
-case = "every-other-cli-option"
-location = "arg --plugin-dir=[1]"
-typescript = '"<work>/plugins/two"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-task-budget]
-case = "every-other-cli-option"
-location = "arg --task-budget"
-python = '"50000"'
-rust = '"50000"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-task-budget-equals]
-case = "every-other-cli-option"
-location = "arg --task-budget="
-typescript = '"50000"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-allowedtools-2]
-case = "initialize-fields"
-location = "arg --allowedTools"
-python = '"Skill(pdf),Skill(docx)"'
-rust = '"Skill(pdf),Skill(docx)"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-allowedtools-equals-2]
-case = "initialize-fields"
-location = "arg --allowedTools="
-typescript = '"Skill(pdf),Skill(docx)"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-json-schema-2]
-case = "key-order"
-location = "arg --json-schema"
-python = '{"type":"object","properties":{"reasoning":{"type":"string","description":"Think first"},"answer":{"type":"string"},"confidence":{"type":"number","minimum":0,"maximum":1}},"required":["reasoning","answer"],"additionalProperties":false}'
-rust = '{"type":"object","properties":{"reasoning":{"type":"string","description":"Think first"},"answer":{"type":"string"},"confidence":{"type":"number","minimum":0,"maximum":1}},"required":["reasoning","answer"],"additionalProperties":false}'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-json-schema-equals-2]
-case = "key-order"
-location = "arg --json-schema="
-typescript = '{"type":"object","properties":{"reasoning":{"type":"string","description":"Think first"},"answer":{"type":"string"},"confidence":{"type":"number","minimum":0,"maximum":1}},"required":["reasoning","answer"],"additionalProperties":false}'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-allowedtools-3]
-case = "skills-all"
-location = "arg --allowedTools"
-python = '"Read,Skill"'
-rust = '"Read,Skill"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-allowedtools-equals-3]
-case = "skills-all"
-location = "arg --allowedTools="
-typescript = '"Read,Skill"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-thinking]
-case = "thinking-adaptive"
-location = "arg --thinking"
-python = '"adaptive"'
-rust = '"adaptive"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-thinking-display]
-case = "thinking-adaptive"
-location = "arg --thinking-display"
-python = '"summarized"'
-rust = '"summarized"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-thinking-display-equals]
-case = "thinking-adaptive"
-location = "arg --thinking-display="
-typescript = '"summarized"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-thinking-equals]
-case = "thinking-adaptive"
-location = "arg --thinking="
-typescript = '"adaptive"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-thinking-2]
-case = "thinking-disabled-overrides-budget"
-location = "arg --thinking"
-python = '"disabled"'
-rust = '"disabled"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-thinking-equals-2]
-case = "thinking-disabled-overrides-budget"
-location = "arg --thinking="
-typescript = '"disabled"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-tools-2]
-case = "tools-empty"
-location = "arg --tools"
-python = '""'
-rust = '""'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-tools-equals-2]
-case = "tools-empty"
-location = "arg --tools="
-typescript = '""'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-tools-3]
-case = "tools-preset-and-empty-lists"
-location = "arg --tools"
-python = '"default"'
-rust = '"default"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
-
-[wire.ts-equals-form-tools-equals-3]
-case = "tools-preset-and-empty-lists"
-location = "arg --tools="
-typescript = '"default"'
-category = "typescript-differs"
-reason = "TypeScript writes this flag in the equals form `--flag=value`, Python and Rust as two tokens, so each side has a value where the other has none. Row TR2 (R1) is a gap: US-102 moves Rust to the forms the CLI reads and rewrites this entry."
-rows = ["TR2"]
 
 [wire.ts-system-prompt-in-initialize-system-prompt]
 case = "*"
@@ -1789,22 +1567,14 @@ category = "typescript-differs"
 reason = "A one-shot query with a string prompt: TypeScript sends the user content as one text block, Python and Rust as the string. The CLI reads both; row CT69 (R3d) keeps Python's form."
 rows = ["CT69"]
 
-[wire.ts-setting-sources-setting-sources-equals]
+[wire.ts-setting-sources]
 case = "*"
-location = "arg --setting-sources="
+location = "arg --setting-sources"
 python = '"user,project"'
 rust = '"user,project"'
 category = "typescript-differs"
 reason = "With skills set and no setting sources, Python and Rust add --setting-sources=user,project so the CLI finds the skills; TypeScript adds only the Skill tool and keeps the CLI's default sources. Row TR6 (R3d) keeps Python's command line."
 rows = ["TR6"]
-
-[wire.ts-sandbox-fail-if-unavailable-settings-sandbox-failifunavailable]
-case = "*"
-location = "arg --settings /sandbox/failIfUnavailable"
-typescript = 'true'
-category = "typescript-differs"
-reason = "TypeScript adds `failIfUnavailable: true` to an enabled sandbox that does not set it; Python and Rust send the sandbox as given. Row TR24 (R3c) is a gap: US-103 makes Rust add it and rewrites this entry."
-rows = ["TR24"]
 
 [wire.ts-tool-use-id-perm-1-tooluseid]
 case = "*"

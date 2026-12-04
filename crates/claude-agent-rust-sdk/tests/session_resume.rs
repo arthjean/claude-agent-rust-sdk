@@ -1076,6 +1076,90 @@ impl ProcessVariable {
         unsafe { std::env::set_var(name, value) }
         Self { name, previous }
     }
+
+    #[cfg(windows)]
+    fn unset(name: &'static str) -> Self {
+        let previous = std::env::var_os(name);
+        unsafe { std::env::remove_var(name) }
+        Self { name, previous }
+    }
+}
+
+const SECURE_STORAGE_VARIABLE: &str = "CLAUDE_SECURESTORAGE_CONFIG_DIR";
+
+/// Resumes a session from a store under the fake CLI and returns the
+/// environment the CLI received.
+async fn resumed_environment(options: ClaudeAgentOptionsBuilder, setup: &Setup) -> Value {
+    let store = InMemorySessionStore::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    store
+        .append(&setup.key(&id), &transcript(&id))
+        .await
+        .unwrap();
+    let options = options
+        .session_store(store)
+        .resume(id.as_str())
+        .build()
+        .unwrap();
+    let mut messages = query("continue", options);
+    let environment = until_init(&mut messages).await["fake_env"].clone();
+    let rest: Vec<_> = messages.collect().await;
+    assert!(rest.iter().all(Result::is_ok), "{rest:?}");
+    environment
+}
+
+fn credential_scenario() -> Fake {
+    Fake::new(json!({
+        "report_env": ["CLAUDE_CONFIG_DIR", SECURE_STORAGE_VARIABLE],
+        "auto_reply": true,
+        "steps": [
+            {"expect": {"type": "user"}},
+            {"emit": {"type": "result", "subtype": "success", "duration_ms": 1, "duration_api_ms": 1,
+                      "is_error": false, "num_turns": 1, "session_id": "s", "result": "ok"}},
+        ],
+    }))
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_windows_store_resume_points_the_credential_store_at_the_home_directory() {
+    let _serial = SERIAL.lock().await;
+    let _config = ProcessVariable::unset("CLAUDE_CONFIG_DIR");
+    let _store = ProcessVariable::unset(SECURE_STORAGE_VARIABLE);
+    let setup = Setup::with(credential_scenario(), tempfile::tempdir().unwrap());
+    let options = setup.fake.options().cwd(setup.cwd.path());
+    let environment = resumed_environment(options, &setup).await;
+    assert_eq!(environment[SECURE_STORAGE_VARIABLE], "");
+    assert!(environment["CLAUDE_CONFIG_DIR"].is_string());
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_windows_store_resume_keeps_the_credentials_of_the_config_dir_option() {
+    let _serial = SERIAL.lock().await;
+    let _store = ProcessVariable::unset(SECURE_STORAGE_VARIABLE);
+    let setup = Setup::with(credential_scenario(), caller_config());
+    let environment = resumed_environment(setup.without_store(), &setup).await;
+    let caller = setup.caller.path().to_string_lossy();
+    assert_eq!(environment[SECURE_STORAGE_VARIABLE], caller.as_ref());
+    let config = PathBuf::from(environment["CLAUDE_CONFIG_DIR"].as_str().unwrap());
+    assert_ne!(config, setup.caller.path());
+    assert!(
+        config
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("claude-resume-")
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_unix_store_resume_adds_no_credential_store_variable() {
+    let setup = Setup::with(credential_scenario(), caller_config());
+    let environment = resumed_environment(setup.without_store(), &setup).await;
+    assert_eq!(environment[SECURE_STORAGE_VARIABLE], Value::Null);
+    assert!(environment["CLAUDE_CONFIG_DIR"].is_string());
 }
 
 impl Drop for ProcessVariable {

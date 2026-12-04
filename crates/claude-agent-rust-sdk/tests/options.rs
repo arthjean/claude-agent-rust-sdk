@@ -682,11 +682,12 @@ fn can_use_tool_puts_the_stdio_permission_prompt_tool_on_the_command_line_only()
         .iter()
         .map(|argument| argument.to_string_lossy().into_owned())
         .collect();
-    let at = arguments
-        .iter()
-        .position(|argument| argument == "--permission-prompt-tool")
-        .expect("the flag is passed");
-    assert_eq!(arguments[at + 1], "stdio");
+    assert!(
+        arguments
+            .iter()
+            .any(|argument| argument == "--permission-prompt-tool=stdio"),
+        "{arguments:?}"
+    );
     assert_eq!(options.permission_prompt_tool_name, None);
 
     let without_callback = ClaudeAgentOptions::builder()

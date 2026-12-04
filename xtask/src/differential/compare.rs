@@ -4,12 +4,15 @@
 //! module). Records are grouped by process, in the order the processes
 //! started. For each process the comparison looks at:
 //!
-//! - the arguments, read as flags: `--name value`, `--name=value` (kept
-//!   apart from the two-token form, under the key `--name=`), or a bare
-//!   `--name` (the value `true`). Flags are compared by name, not by
-//!   position; a flag given several times is compared occurrence by
-//!   occurrence. A value that parses as a JSON object or array is compared
-//!   as JSON.
+//! - the arguments, read as flags: `--name value` (the form `separate`),
+//!   `--name=value` (the form `equals`), or a bare `--name` (the value
+//!   `true`). Flags are compared by name, not by position; a flag given
+//!   several times is compared occurrence by occurrence. The value is
+//!   compared at `arg --name`, whatever its form; a value that parses as a
+//!   JSON object or array is compared as JSON. The form is compared apart,
+//!   once per flag: the first occurrence where both sides give a value in
+//!   different forms is a difference at `arg --name (form)`, whose values
+//!   are `"separate"` and `"equals"`.
 //! - the working directory and each recorded environment variable;
 //! - the stdin frames. Each frame gets a label: `control_request:<subtype>`,
 //!   `control_response:<request_id>`, the frame's `type` otherwise, `raw`
@@ -29,7 +32,7 @@
 //!
 //! A difference has a location: `processes`, `cwd`, `env <NAME>`,
 //! `arg <flag>` (with `[i]` for the occurrence `i` after the first, and a
-//! JSON pointer for a JSON value), `frame <label>` (with a JSON pointer
+//! JSON pointer for a JSON value), `arg <flag> (form)`, `frame <label>` (with a JSON pointer
 //! into the frame), or `frames` for the order. The locations of a process
 //! after the first start with `process[i] `.
 
@@ -381,24 +384,45 @@ pub(super) fn with_pointer(base: &str, pointer: &str) -> String {
     }
 }
 
-fn arguments(args: &[String], normalizer: &Normalizer) -> BTreeMap<String, Vec<Value>> {
-    let mut flags: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+/// How a flag carried its value on the command line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Form {
+    /// `--name value`: two arguments.
+    Separate,
+    /// `--name=value`: one argument.
+    Equals,
+    /// `--name` alone.
+    Bare,
+}
+
+impl Form {
+    fn label(self) -> Option<&'static str> {
+        match self {
+            Self::Separate => Some("separate"),
+            Self::Equals => Some("equals"),
+            Self::Bare => None,
+        }
+    }
+}
+
+fn arguments(args: &[String], normalizer: &Normalizer) -> BTreeMap<String, Vec<(Form, Value)>> {
+    let mut flags: BTreeMap<String, Vec<(Form, Value)>> = BTreeMap::new();
     let mut index = 0;
     while let Some(token) = args.get(index) {
         index += 1;
-        let (key, value) = if let Some(flag) = token.strip_prefix("--") {
+        let (key, form, value) = if let Some(flag) = token.strip_prefix("--") {
             match flag.split_once('=') {
-                Some((name, value)) => (format!("--{name}="), Some(value.to_owned())),
+                Some((name, value)) => (format!("--{name}"), Form::Equals, Some(value.to_owned())),
                 None => match args.get(index) {
                     Some(next) if !next.starts_with("--") => {
                         index += 1;
-                        (token.clone(), Some(next.clone()))
+                        (token.clone(), Form::Separate, Some(next.clone()))
                     }
-                    _ => (token.clone(), None),
+                    _ => (token.clone(), Form::Bare, None),
                 },
             }
         } else {
-            ("<positional>".to_owned(), Some(token.clone()))
+            ("<positional>".to_owned(), Form::Bare, Some(token.clone()))
         };
         let value = match value {
             None => Value::Bool(true),
@@ -407,7 +431,7 @@ fn arguments(args: &[String], normalizer: &Normalizer) -> BTreeMap<String, Vec<V
                 _ => Value::String(normalizer.string(&text)),
             },
         };
-        flags.entry(key).or_default().push(value);
+        flags.entry(key).or_default().push((form, value));
     }
     flags
 }
@@ -520,6 +544,18 @@ fn compare_process(
         let empty = Vec::new();
         let left = python_args.get(flag).unwrap_or(&empty);
         let right = rust_args.get(flag).unwrap_or(&empty);
+        let form = left
+            .iter()
+            .zip(right)
+            .filter_map(|((left, _), (right, _))| Some((left.label()?, right.label()?)))
+            .find(|(left, right)| left != right);
+        if let Some((left, right)) = form {
+            found.push(Difference::new(
+                format!("{prefix}arg {flag} (form)"),
+                Some(&Value::from(left)),
+                Some(&Value::from(right)),
+            ));
+        }
         for occurrence in 0..left.len().max(right.len()) {
             let base = if occurrence == 0 {
                 format!("{prefix}arg {flag}")
@@ -527,7 +563,10 @@ fn compare_process(
                 format!("{prefix}arg {flag}[{occurrence}]")
             };
             let location = |pointer: &str| with_pointer(&base, pointer);
-            match (left.get(occurrence), right.get(occurrence)) {
+            match (
+                left.get(occurrence).map(|(_, value)| value),
+                right.get(occurrence).map(|(_, value)| value),
+            ) {
                 (Some(left), Some(right)) => diff_values(&location, "", left, right, found),
                 (left, right) => found.push(Difference::new(base.clone(), left, right)),
             }
@@ -800,15 +839,56 @@ mod tests {
                     "<absent>".to_owned()
                 ),
                 (
-                    "arg --resume".to_owned(),
-                    "<absent>".to_owned(),
-                    "\"abc\"".to_owned()
+                    "arg --resume (form)".to_owned(),
+                    "\"equals\"".to_owned(),
+                    "\"separate\"".to_owned()
                 ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_form_difference_is_reported_once_per_flag_apart_from_the_value() {
+        let python = recording(process(
+            &[
+                "--model",
+                "m",
+                "--add-dir",
+                "a",
+                "--add-dir",
+                "b",
+                "--x",
+                "1",
+            ],
+            json!({}),
+            vec![],
+        ));
+        let rust = recording(process(
+            &["--model=m", "--add-dir=a", "--add-dir=c", "--x=2"],
+            json!({}),
+            vec![],
+        ));
+        let shown: Vec<(String, String, String)> = differences(&python, &rust, &[])
+            .iter()
+            .map(|difference| {
                 (
-                    "arg --resume=".to_owned(),
-                    "\"abc\"".to_owned(),
-                    "<absent>".to_owned()
-                ),
+                    difference.location.clone(),
+                    super::show(difference.python.as_ref()),
+                    super::show(difference.rust.as_ref()),
+                )
+            })
+            .collect();
+        let row = |location: &str, python: &str, rust: &str| {
+            (location.to_owned(), python.to_owned(), rust.to_owned())
+        };
+        assert_eq!(
+            shown,
+            [
+                row("arg --add-dir (form)", "\"separate\"", "\"equals\""),
+                row("arg --add-dir[1]", "\"b\"", "\"c\""),
+                row("arg --model (form)", "\"separate\"", "\"equals\""),
+                row("arg --x (form)", "\"separate\"", "\"equals\""),
+                row("arg --x", "\"1\"", "\"2\""),
             ]
         );
     }

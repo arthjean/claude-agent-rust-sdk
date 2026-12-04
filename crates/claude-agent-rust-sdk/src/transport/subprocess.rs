@@ -180,9 +180,11 @@ impl SubprocessTransport {
     /// # Errors
     ///
     /// Returns [`ErrorKind::Config`](crate::ErrorKind::Config) for an invalid skill name, a plugin that
-    /// is not local, or, on Windows, a resume or session value containing a
+    /// is not local, a settings file path combined with the `sandbox`
+    /// option, or, on Windows, a resume or session value containing a
     /// `cmd.exe` metacharacter. Returns [`ErrorKind::Spawn`](crate::ErrorKind::Spawn) when the
-    /// settings to merge with the sandbox options cannot be loaded.
+    /// inline settings to merge with the sandbox option are not a JSON
+    /// object.
     pub fn command_arguments(&self) -> Result<Vec<OsString>> {
         build_arguments(&self.options, Platform::current())
     }
@@ -496,7 +498,7 @@ fn working_directory(options: &ClaudeAgentOptions) -> Option<&Path> {
 }
 
 /// Finds the CLI and builds the command that starts it. It blocks: the
-/// discovery and the sandbox settings read the file system, and the
+/// discovery reads the file system, and the
 /// `user` option looks the user up in the user database, which may query a
 /// directory service. [`SubprocessTransport::connect`] runs it on the
 /// blocking pool. The trace context is read before, on the thread of the

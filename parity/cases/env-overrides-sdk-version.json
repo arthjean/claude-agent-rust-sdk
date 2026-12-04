@@ -1,0 +1,9 @@
+{
+  "name": "env-overrides-sdk-version",
+  "description": "A CLAUDE_AGENT_SDK_VERSION given in the env option: Rust and TypeScript keep it, where Python replaces it with its own version.",
+  "scenario": "one-shot",
+  "options": {
+    "env": {"CLAUDE_AGENT_SDK_VERSION": "custom"}
+  },
+  "prompt": "Say hello"
+}

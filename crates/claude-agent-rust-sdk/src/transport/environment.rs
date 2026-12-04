@@ -1,4 +1,16 @@
 //! Construction of the environment of the CLI process.
+//!
+//! The environment differs from the upstream Python SDK in deliberate
+//! ways, each recorded in `parity/differences.toml`:
+//!
+//! - a `CLAUDE_AGENT_SDK_VERSION` the `env` option sets reaches the CLI,
+//!   as in the TypeScript SDK, where Python replaces it with its own
+//!   version; an inherited value is still replaced
+//!   (`[wire.env-option-sdk-version]`);
+//! - `NoDefaultCurrentDirectoryInExePath=1` is set on every platform, as
+//!   the TypeScript SDK sets it, so on Windows the CLI never runs an
+//!   executable found in its working directory; the `env` option can set
+//!   another value (`[wire.no-current-directory-search]`).
 
 use std::ffi::{OsStr, OsString};
 
@@ -21,6 +33,11 @@ pub(crate) const EXPLICIT_CLIENT_APP_VARIABLE: &str = "CLAUDE_AGENT_SDK_CLIENT_A
 pub(crate) const DERIVED_CLIENT_APP_VARIABLE: &str = "CLAUDE_AGENT_SDK_DERIVED_CLIENT_APP";
 pub(crate) const SDK_READS_SESSION_STATE_VARIABLE: &str = "CLAUDE_CODE_SDK_READS_SESSION_STATE";
 pub(crate) const FILE_CHECKPOINTING_VARIABLE: &str = "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING";
+/// Set to `1` on every platform, as the TypeScript SDK sets it at load:
+/// on Windows it stops the CLI and its children from running an
+/// executable found in their working directory before `PATH`. An inherited
+/// value is overwritten; the `env` option still sets another.
+pub(crate) const NO_CURRENT_DIRECTORY_SEARCH_VARIABLE: &str = "NoDefaultCurrentDirectoryInExePath";
 const NESTED_SESSION_VARIABLE: &str = "CLAUDECODE";
 const WORKING_DIRECTORY_VARIABLE: &str = "PWD";
 const TRACE_PARENT_KEY: &str = "traceparent";
@@ -249,10 +266,11 @@ pub(crate) fn build_environment(
     }
     environment.remove(NESTED_SESSION_VARIABLE);
     environment.set(ENTRYPOINT_VARIABLE, ENTRYPOINT);
+    environment.set(SDK_VERSION_VARIABLE, crate::VERSION);
+    environment.set(NO_CURRENT_DIRECTORY_SEARCH_VARIABLE, "1");
     for (name, value) in &options.env {
         environment.set(name, value);
     }
-    environment.set(SDK_VERSION_VARIABLE, crate::VERSION);
 
     environment.remove(DERIVED_CLIENT_APP_VARIABLE);
     if let Some(client_app) = &options.client_app {
@@ -293,8 +311,8 @@ mod tests {
 
     use super::{
         DERIVED_CLIENT_APP_VARIABLE, ENTRYPOINT_VARIABLE, EXPLICIT_CLIENT_APP_VARIABLE,
-        FILE_CHECKPOINTING_VARIABLE, SDK_READS_SESSION_STATE_VARIABLE, SDK_VERSION_VARIABLE,
-        build_environment,
+        FILE_CHECKPOINTING_VARIABLE, NO_CURRENT_DIRECTORY_SEARCH_VARIABLE,
+        SDK_READS_SESSION_STATE_VARIABLE, SDK_VERSION_VARIABLE, build_environment,
     };
     use crate::cli::Platform;
     use crate::types::{ClaudeAgentOptions, ClaudeAgentOptionsBuilder};
@@ -366,6 +384,7 @@ mod tests {
                 ("CLAUDECODE", "1"),
                 ("CLAUDE_CODE_ENTRYPOINT", "cli"),
                 (DERIVED_CLIENT_APP_VARIABLE, "outer-app"),
+                (NO_CURRENT_DIRECTORY_SEARCH_VARIABLE, "0"),
             ],
             Platform::Unix,
         );
@@ -374,7 +393,11 @@ mod tests {
         assert_eq!(get(&entries, "SHARED"), Some("from-options"));
         assert_eq!(get(&entries, "CLAUDECODE"), None);
         assert_eq!(get(&entries, ENTRYPOINT_VARIABLE), Some("sdk-cli"));
-        assert_eq!(get(&entries, SDK_VERSION_VARIABLE), Some(crate::VERSION));
+        assert_eq!(get(&entries, SDK_VERSION_VARIABLE), Some("0.0.0"));
+        assert_eq!(
+            get(&entries, NO_CURRENT_DIRECTORY_SEARCH_VARIABLE),
+            Some("1")
+        );
         assert_eq!(get(&entries, DERIVED_CLIENT_APP_VARIABLE), None);
         assert_eq!(get(&entries, EXPLICIT_CLIENT_APP_VARIABLE), None);
         assert_eq!(get(&entries, FILE_CHECKPOINTING_VARIABLE), None);
@@ -389,7 +412,11 @@ mod tests {
         ])
         .build()
         .unwrap();
-        let entries = build(&options, &[("CLAUDECODE", "outer")], Platform::Unix);
+        let entries = build(
+            &options,
+            &[("CLAUDECODE", "outer"), (SDK_VERSION_VARIABLE, "old")],
+            Platform::Unix,
+        );
         assert_eq!(get(&entries, ENTRYPOINT_VARIABLE), Some("custom-caller"));
         assert_eq!(get(&entries, "CLAUDECODE"), Some("1"));
         assert_eq!(get(&entries, SDK_VERSION_VARIABLE), Some(crate::VERSION));

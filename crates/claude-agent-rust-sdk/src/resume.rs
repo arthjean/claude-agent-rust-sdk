@@ -9,6 +9,12 @@
 //! the parent. The directory is removed after the child exits, and on any
 //! failure or cancellation.
 //!
+//! On Windows the child also gets `CLAUDE_SECURESTORAGE_CONFIG_DIR`, the
+//! caller's config directory, as the TypeScript SDK sets it, so the CLI
+//! keeps reading the caller's credential store; Python sets only
+//! `CLAUDE_CONFIG_DIR` (`[behavior.windows-store-resume-credentials]` of
+//! `parity/differences.toml`).
+//!
 //! As upstream, credentials that exist but cannot be written to the
 //! temporary directory fail the resume before the child starts, since a
 //! child without them would only fail later on authentication. The other
@@ -36,6 +42,7 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use serde_json::Value;
 
+use crate::cli::Platform;
 use crate::error::{Error, Result};
 use crate::session_store::{
     SessionKey, SessionListSubkeysKey, SessionStoreEntry, SessionStoreError, SessionStoreListEntry,
@@ -48,6 +55,9 @@ use crate::sessions::{
 use crate::types::ClaudeAgentOptions;
 
 const CONFIG_DIR_VARIABLE: &str = "CLAUDE_CONFIG_DIR";
+/// Where the CLI reads its credential store on Windows; `""` means
+/// `~/.claude`.
+const SECURE_STORAGE_VARIABLE: &str = "CLAUDE_SECURESTORAGE_CONFIG_DIR";
 const TEMPORARY_PREFIX: &str = "claude-resume-";
 const CLEANUP_ATTEMPTS: usize = 4;
 const CLEANUP_DELAY: Duration = Duration::from_millis(100);
@@ -206,8 +216,38 @@ pub(crate) struct MaterializedResume {
 impl MaterializedResume {
     /// The options pointed at the temporary directory: `CLAUDE_CONFIG_DIR`
     /// set to it, `resume` set to the session, and `continue` off.
+    ///
+    /// On Windows, `CLAUDE_SECURESTORAGE_CONFIG_DIR` is also set, as the
+    /// TypeScript SDK sets it, so the CLI keeps reading its credentials
+    /// from the caller's config directory rather than from the temporary
+    /// one (where Python copies them, redacted): the value of the `env`
+    /// option, else of the process, else the `CLAUDE_CONFIG_DIR` of the
+    /// `env` option, else of the process, else `""`, which the CLI reads as
+    /// `~/.claude`.
     pub(crate) fn apply(&self, options: &ClaudeAgentOptions) -> ClaudeAgentOptions {
+        self.apply_on(options, Platform::current(), &|name| {
+            std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+        })
+    }
+
+    /// [`Self::apply`] for `platform`, reading the process environment
+    /// through `process`.
+    pub(crate) fn apply_on(
+        &self,
+        options: &ClaudeAgentOptions,
+        platform: Platform,
+        process: &dyn Fn(&str) -> Option<String>,
+    ) -> ClaudeAgentOptions {
         let mut applied = options.clone();
+        if platform == Platform::Windows {
+            let credentials = [SECURE_STORAGE_VARIABLE, CONFIG_DIR_VARIABLE]
+                .into_iter()
+                .find_map(|name| options.env.get(name).cloned().or_else(|| process(name)))
+                .unwrap_or_default();
+            applied
+                .env
+                .insert(SECURE_STORAGE_VARIABLE.to_owned(), credentials);
+        }
         applied.env.insert(
             CONFIG_DIR_VARIABLE.to_owned(),
             self.directory.path().to_string_lossy().into_owned(),
@@ -810,6 +850,65 @@ mod tests {
     use super::*;
     use crate::session_store::{InMemorySessionStore, SessionStore};
     use crate::types::ClaudeAgentOptionsBuilder;
+
+    fn secure_storage(
+        options: ClaudeAgentOptionsBuilder,
+        platform: Platform,
+        process: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<String> {
+        let resume = MaterializedResume {
+            directory: ResumeDir::create().unwrap(),
+            session_id: "s".to_owned(),
+        };
+        let applied = resume.apply_on(&options.build().unwrap(), platform, process);
+        assert_eq!(
+            applied.env.get(CONFIG_DIR_VARIABLE).map(PathBuf::from),
+            Some(resume.directory.path().to_path_buf())
+        );
+        applied.env.get(SECURE_STORAGE_VARIABLE).cloned()
+    }
+
+    #[test]
+    fn a_windows_store_resume_keeps_the_credential_directory_of_the_caller() {
+        let process = |name: &str| Some(format!("process-{name}"));
+        let both = ClaudeAgentOptions::builder()
+            .env_var(SECURE_STORAGE_VARIABLE, "option-store")
+            .env_var(CONFIG_DIR_VARIABLE, "option-config");
+        assert_eq!(
+            secure_storage(both, Platform::Windows, &process).as_deref(),
+            Some("option-store")
+        );
+
+        let config_only =
+            ClaudeAgentOptions::builder().env_var(CONFIG_DIR_VARIABLE, "option-config");
+        assert_eq!(
+            secure_storage(config_only.clone(), Platform::Windows, &process).as_deref(),
+            Some("process-CLAUDE_SECURESTORAGE_CONFIG_DIR")
+        );
+        let config_in_process =
+            |name: &str| (name == CONFIG_DIR_VARIABLE).then(|| "process-config".to_owned());
+        assert_eq!(
+            secure_storage(config_only, Platform::Windows, &config_in_process).as_deref(),
+            Some("option-config")
+        );
+        assert_eq!(
+            secure_storage(
+                ClaudeAgentOptions::builder(),
+                Platform::Windows,
+                &config_in_process
+            )
+            .as_deref(),
+            Some("process-config")
+        );
+        assert_eq!(
+            secure_storage(ClaudeAgentOptions::builder(), Platform::Windows, &|_| None).as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            secure_storage(ClaudeAgentOptions::builder(), Platform::Unix, &process),
+            None
+        );
+    }
 
     /// Upstream `test_write_jsonl_round_trip`: the streamed file is the
     /// compact JSON of each entry in its key order, one per line, and reads

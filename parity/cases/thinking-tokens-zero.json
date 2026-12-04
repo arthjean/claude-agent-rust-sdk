@@ -1,0 +1,7 @@
+{
+  "name": "thinking-tokens-zero",
+  "description": "max_thinking_tokens set to 0 with no thinking option: Rust and TypeScript send --thinking=disabled, which an inherited MAX_THINKING_TOKENS cannot override, where Python sends --max-thinking-tokens 0.",
+  "scenario": "one-shot",
+  "options": {"max_thinking_tokens": 0},
+  "prompt": "Say hello"
+}

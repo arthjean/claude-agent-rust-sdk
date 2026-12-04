@@ -6,11 +6,12 @@ mod common;
 use std::time::Duration;
 
 use claude_agent_rust_sdk::{
-    ClaudeAgentOptions, ClaudeSdkClient, HookMatcher, query_with_transport,
+    ClaudeAgentOptions, ClaudeSdkClient, HookMatcher, SubprocessTransport, query_with_transport,
 };
 use futures_util::StreamExt;
 
 use common::mock::{cli, passive_hook, result, session_state, settle, silent_cli};
+use common::{Fake, next_message};
 
 const STREAM_CLOSE_TIMEOUT_VARIABLE: &str = "CLAUDE_CODE_STREAM_CLOSE_TIMEOUT";
 const CEILING_VARIABLE: &str = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS";
@@ -51,6 +52,39 @@ async fn environment_of_the_process_is_honored() {
     )
     .await;
     assert_eq!(from_options, Duration::from_millis(700));
+}
+
+/// An inherited `CLAUDE_AGENT_SDK_VERSION` gives way to the crate's
+/// version, and an inherited `NoDefaultCurrentDirectoryInExePath` to `1`;
+/// only the `env` option sets either (see `tests/transport.rs`).
+#[test]
+fn inherited_sdk_version_and_current_directory_search_are_overwritten() {
+    unsafe {
+        std::env::set_var("CLAUDE_AGENT_SDK_VERSION", "old");
+        std::env::set_var("NoDefaultCurrentDirectoryInExePath", "0");
+    }
+    let names = [
+        "CLAUDE_AGENT_SDK_VERSION",
+        "NoDefaultCurrentDirectoryInExePath",
+    ];
+    let fake = Fake::new(serde_json::json!({"report_env": names, "steps": [{"exit": 0}]}));
+    let reported = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let transport = SubprocessTransport::new(fake.options().build().unwrap());
+            transport.connect().await.unwrap();
+            let mut stream = transport.read_messages();
+            let reported = next_message(&mut stream).await["fake_env"].clone();
+            transport.close().await.unwrap();
+            reported
+        });
+    assert_eq!(
+        reported["CLAUDE_AGENT_SDK_VERSION"],
+        claude_agent_rust_sdk::VERSION
+    );
+    assert_eq!(reported["NoDefaultCurrentDirectoryInExePath"], "1");
 }
 
 #[test]

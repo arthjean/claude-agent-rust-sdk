@@ -1,0 +1,7 @@
+{
+  "name": "extra-arg-lone-dash",
+  "description": "An extra arg whose value is a lone `-`: TypeScript and Rust send it as a separate argument, the stdin convention, where Python binds it in the equals form.",
+  "scenario": "one-shot",
+  "options": {"extra_args": {"input": "-"}},
+  "prompt": "Say hello"
+}

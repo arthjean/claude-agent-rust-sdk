@@ -311,7 +311,8 @@ async fn the_pinned_cli_loads_sdk_servers_from_argv_and_others_from_the_initiali
             "{command_line}"
         );
         assert!(
-            command_line.contains(r#"{"mcpServers":{"bridge":{"type":"sdk","name":"bridge"}}}"#),
+            command_line
+                .contains(r#"{"mcpServers": {"bridge": {"type": "sdk", "name": "bridge"}}}"#),
             "{command_line}"
         );
         assert!(!command_line.contains(&secret), "{command_line}");

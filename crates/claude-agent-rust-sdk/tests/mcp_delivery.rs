@@ -116,7 +116,8 @@ fn in_process_servers_alone_give_the_command_line_of_argv_delivery() {
 }
 
 /// Argv delivery writes the value the crate wrote before the option
-/// existed: the whole map, serialized in order, in one `--mcp-config`.
+/// existed: the whole map, in order, in one `--mcp-config`, as Python's
+/// `json.dumps` writes it.
 #[test]
 fn argv_delivery_writes_every_server_into_mcp_config_as_before() {
     let options = mixed(options()).mcp_servers_delivery(McpServersDelivery::Argv);
@@ -125,9 +126,15 @@ fn argv_delivery_writes_every_server_into_mcp_config_as_before() {
         unreachable!()
     };
     let command = command(options);
+    let text = value_of(&command, "--mcp-config").unwrap();
     assert_eq!(
-        value_of(&command, "--mcp-config"),
-        Some(json!({ "mcpServers": servers }).to_string().as_str())
+        serde_json::from_str::<serde_json::Value>(text).unwrap(),
+        json!({ "mcpServers": servers })
+    );
+    #[cfg(feature = "preserve-order")]
+    assert_eq!(
+        text,
+        r#"{"mcpServers": {"local": {"command": "/path/to/server", "args": ["--port", "7"], "env": {"API_TOKEN": "token-7c1d0f"}}, "calc": {"type": "sdk", "name": "calculator"}}}"#
     );
     assert!(!has(&command, "--await-initialize"));
 }

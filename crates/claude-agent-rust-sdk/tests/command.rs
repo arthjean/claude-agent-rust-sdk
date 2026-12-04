@@ -45,12 +45,20 @@ fn has(command: &[String], argument: &str) -> bool {
     command.iter().any(|existing| existing == argument)
 }
 
+/// The value of `flag`, whether it is bound in one `--flag=value` argument
+/// or follows the flag as a separate argument; the tests of the argument
+/// form check which.
 fn value_of<'a>(command: &'a [String], flag: &str) -> &'a str {
-    let index = command
-        .iter()
-        .position(|argument| argument == flag)
-        .unwrap_or_else(|| panic!("{flag} is missing from {command:?}"));
-    &command[index + 1]
+    let bound = format!("{flag}=");
+    for (index, argument) in command.iter().enumerate() {
+        if argument == flag {
+            return &command[index + 1];
+        }
+        if let Some(value) = argument.strip_prefix(&bound) {
+            return value;
+        }
+    }
+    panic!("{flag} is missing from {command:?}")
 }
 
 fn has_prefix(command: &[String], prefix: &str) -> bool {
@@ -127,37 +135,24 @@ fn flags_are_emitted_in_the_upstream_order() {
             "--verbose",
             "--system-prompt",
             "Be helpful",
-            "--tools",
-            "Read,Edit",
-            "--allowedTools",
-            "Read,Write",
-            "--max-turns",
-            "5",
-            "--max-budget-usd",
-            "2.5",
-            "--disallowedTools",
-            "Bash",
-            "--task-budget",
-            "100000",
-            "--model",
-            "claude-sonnet-4-5",
-            "--fallback-model",
-            "sonnet",
-            "--betas",
-            "context-1m-2025-08-07",
-            "--permission-prompt-tool",
-            "mcp__approver__ask",
-            "--permission-mode",
-            "acceptEdits",
+            "--tools=Read,Edit",
+            "--allowedTools=Read,Write",
+            "--max-turns=5",
+            "--max-budget-usd=2.5",
+            "--disallowedTools=Bash",
+            "--task-budget=100000",
+            "--model=claude-sonnet-4-5",
+            "--fallback-model=sonnet",
+            "--betas=context-1m-2025-08-07",
+            "--permission-prompt-tool=mcp__approver__ask",
+            "--permission-mode=acceptEdits",
             "--continue",
             "--resume=abc123",
             "--session-id=8f8b1c0e-2b1e-4a3f-9c2d-5e6f7a8b9c0d",
             "--settings",
             "/path/to/settings.json",
-            "--add-dir",
-            "/first",
-            "--add-dir",
-            "/second",
+            "--add-dir=/first",
+            "--add-dir=/second",
             "--mcp-config",
             "{\"mcpServers\": {}}",
             "--include-partial-messages",
@@ -167,16 +162,12 @@ fn flags_are_emitted_in_the_upstream_order() {
             "--resume-session-at=at-uuid",
             "--resume-drops-turn=drop-uuid",
             "--setting-sources=user,local",
-            "--plugin-dir",
-            "/plugins/one",
+            "--plugin-dir=/plugins/one",
             "--future-flag",
             "value",
-            "--thinking",
-            "adaptive",
-            "--effort",
-            "xhigh",
-            "--json-schema",
-            "{\"type\":\"object\"}",
+            "--thinking=adaptive",
+            "--effort=xhigh",
+            "--json-schema={\"type\": \"object\"}",
             "--input-format",
             "stream-json",
         ]
@@ -340,33 +331,139 @@ fn permission_mode_fallback_model_effort_and_budgets() {
     assert_eq!(value_of(&command, "--max-budget-usd"), "10.0");
 
     let plain = build(options());
-    assert!(!has(&plain, "--task-budget"));
-    assert!(!has(&plain, "--max-budget-usd"));
-    assert!(!has(&plain, "--max-turns"));
-    assert!(!has(&build(options().max_turns(0)), "--max-turns"));
+    assert!(!has_prefix(&plain, "--task-budget="));
+    assert!(!has_prefix(&plain, "--max-budget-usd="));
+    assert!(!has_prefix(&plain, "--max-turns="));
+    assert!(!has_prefix(&build(options().max_turns(0)), "--max-turns="));
 }
 
 #[test]
 fn max_thinking_tokens_alone() {
     let command = build(options().max_thinking_tokens(5000));
     assert_eq!(value_of(&command, "--max-thinking-tokens"), "5000");
-    assert!(!has(&command, "--thinking"));
+    assert!(!has_prefix(&command, "--thinking="));
+}
+
+#[test]
+fn max_thinking_tokens_zero_disables_thinking_with_the_thinking_flag() {
+    let zero = build(options().max_thinking_tokens(0));
+    assert!(has(&zero, "--thinking=disabled"));
+    assert!(!has_prefix(&zero, "--max-thinking-tokens"));
+
+    let some = build(options().max_thinking_tokens(4096));
+    assert_eq!(value_of(&some, "--max-thinking-tokens"), "4096");
+
+    let adaptive = build(
+        options()
+            .max_thinking_tokens(0)
+            .thinking(ThinkingConfig::adaptive()),
+    );
+    assert!(has(&adaptive, "--thinking=adaptive"));
+    assert!(
+        !adaptive
+            .iter()
+            .any(|argument| argument.contains("disabled"))
+    );
+}
+
+#[test]
+fn the_budget_is_spelled_as_python_str_writes_a_float() {
+    for (budget, expected) in [
+        (0.00001, "1e-05"),
+        (2.5e-7, "2.5e-07"),
+        (1e16, "1e+16"),
+        (1.5e300, "1.5e+300"),
+        (0.0001, "0.0001"),
+        (0.1, "0.1"),
+        (5.0, "5.0"),
+        (f64::NAN, "nan"),
+        (f64::INFINITY, "inf"),
+        (f64::NEG_INFINITY, "-inf"),
+    ] {
+        let command = build(options().max_budget_usd(budget));
+        assert_eq!(
+            value_of(&command, "--max-budget-usd"),
+            expected,
+            "{budget:?}"
+        );
+    }
+}
+
+#[cfg(feature = "preserve-order")]
+#[test]
+fn the_json_schema_is_written_as_python_json_dumps_writes_it() {
+    let schema = |schema: Value| {
+        let command =
+            build(options().output_format(json!({"type": "json_schema", "schema": schema})));
+        value_of(&command, "--json-schema").to_owned()
+    };
+    assert_eq!(
+        schema(json!({"type": "object", "properties": {"a": {"type": "string"}}})),
+        r#"{"type": "object", "properties": {"a": {"type": "string"}}}"#
+    );
+    assert_eq!(
+        schema(json!({"description": "\u{e9}\u{1f600}\u{7f}"})),
+        r#"{"description": "\u00e9\ud83d\ude00\u007f"}"#
+    );
+    assert_eq!(
+        schema(json!({"enum": [1e-05, 2.0, 2]})),
+        r#"{"enum": [1e-05, 2.0, 2]}"#
+    );
+}
+
+#[cfg(feature = "preserve-order")]
+#[test]
+fn mcp_config_and_merged_settings_are_written_as_python_json_dumps_writes_them() {
+    let mcp = build(
+        options()
+            .mcp_servers_delivery(McpServersDelivery::Argv)
+            .mcp_server(
+                "local",
+                McpStdioServerConfig::new("node").args(["serv\u{e9}r.js"]),
+            ),
+    );
+    assert_eq!(
+        value_of(&mcp, "--mcp-config"),
+        r#"{"mcpServers": {"local": {"command": "node", "args": ["serv\u00e9r.js"]}}}"#
+    );
+
+    let settings = build(
+        options()
+            .settings(r#"{"model":"m"}"#)
+            .sandbox(SandboxSettings::new().enabled(true)),
+    );
+    assert_eq!(
+        value_of(&settings, "--settings"),
+        r#"{"model": "m", "sandbox": {"enabled": true, "failIfUnavailable": true}}"#
+    );
+}
+
+#[test]
+fn inline_settings_without_a_sandbox_and_json_mcp_text_pass_as_given() {
+    let settings = r#"{"model":"m","x":[1,2]}"#;
+    assert_eq!(
+        value_of(&build(options().settings(settings)), "--settings"),
+        settings
+    );
+    let servers = r#"{"mcpServers":{}}"#;
+    let command = build(options().mcp_servers(McpServers::Json(servers.to_owned())));
+    assert_eq!(value_of(&command, "--mcp-config"), servers);
 }
 
 #[test]
 fn thinking_forms() {
     let adaptive = build(options().thinking(ThinkingConfig::adaptive()));
     assert_eq!(value_of(&adaptive, "--thinking"), "adaptive");
-    assert!(!has(&adaptive, "--max-thinking-tokens"));
-    assert!(!has(&adaptive, "--thinking-display"));
+    assert!(!has_prefix(&adaptive, "--max-thinking-tokens="));
+    assert!(!has_prefix(&adaptive, "--thinking-display="));
 
     let enabled = build(options().thinking(ThinkingConfig::enabled(20_000)));
     assert_eq!(value_of(&enabled, "--max-thinking-tokens"), "20000");
-    assert!(!has(&enabled, "--thinking"));
+    assert!(!has_prefix(&enabled, "--thinking="));
 
     let disabled = build(options().thinking(ThinkingConfig::Disabled));
     assert_eq!(value_of(&disabled, "--thinking"), "disabled");
-    assert!(!has(&disabled, "--thinking-display"));
+    assert!(!has_prefix(&disabled, "--thinking-display="));
 }
 
 #[test]
@@ -394,7 +491,7 @@ fn thinking_takes_precedence_over_max_thinking_tokens() {
     assert_eq!(
         command
             .iter()
-            .filter(|argument| *argument == "--max-thinking-tokens")
+            .filter(|argument| argument.starts_with("--max-thinking-tokens"))
             .count(),
         1
     );
@@ -404,23 +501,22 @@ fn thinking_takes_precedence_over_max_thinking_tokens() {
             .max_thinking_tokens(5000)
             .thinking(ThinkingConfig::adaptive()),
     );
-    assert!(!has(&adaptive, "--max-thinking-tokens"));
+    assert!(!has_prefix(&adaptive, "--max-thinking-tokens"));
 }
 
 #[test]
 fn add_dirs_emit_one_flag_per_directory() {
     let first = PathBuf::from("/path/to/dir1");
     let second = PathBuf::from("/path/to/dir2");
-    let command = build(options().add_dirs([first.clone(), second.clone()]));
-    let positions: Vec<usize> = command
+    let command = build(options().add_dirs([first, second]));
+    let directories: Vec<&String> = command
         .iter()
-        .enumerate()
-        .filter(|(_, argument)| *argument == "--add-dir")
-        .map(|(index, _)| index)
+        .filter(|argument| argument.starts_with("--add-dir"))
         .collect();
-    assert_eq!(positions.len(), 2);
-    assert_eq!(command[positions[0] + 1], first.to_string_lossy());
-    assert_eq!(command[positions[1] + 1], second.to_string_lossy());
+    assert_eq!(
+        directories,
+        ["--add-dir=/path/to/dir1", "--add-dir=/path/to/dir2"]
+    );
 }
 
 #[test]
@@ -515,7 +611,7 @@ fn skills_option_matrix() {
         }
         let command = build(builder);
         match case.want_tools {
-            None => assert!(!has(&command, "--allowedTools"), "case {index}"),
+            None => assert!(!has_prefix(&command, "--allowedTools="), "case {index}"),
             Some(tools) => assert_eq!(value_of(&command, "--allowedTools"), tools, "case {index}"),
         }
         match case.want_sources {
@@ -599,6 +695,18 @@ fn other_invalid_skill_names_are_rejected_with_their_reason() {
 }
 
 #[test]
+fn a_skill_name_with_a_double_underscore_wildcard_suffix_is_refused() {
+    let message = config_error(options().skills(Skills::list(["mcp__server__*"])));
+    assert!(
+        message.contains("wildcard-suffix names are not allowed"),
+        "{message}"
+    );
+
+    let command = build(options().skills(Skills::list(["mcp__server__tool"])));
+    assert!(value_of(&command, "--allowedTools").contains("Skill(mcp__server__tool)"));
+}
+
+#[test]
 fn ordinary_skill_names_are_accepted() {
     for name in [
         "pdf-tools",
@@ -635,6 +743,211 @@ fn dash_leading_extra_arg_value_uses_the_equals_form() {
     assert!(has(&command, "--future-flag=--evil"));
     assert!(!has(&command, "--evil"));
     assert!(!has(&command, "--future-flag"));
+}
+
+/// The flags followed by their value as a separate argument, in order.
+fn flags_with_a_separate_value(command: &[String]) -> Vec<&str> {
+    command
+        .iter()
+        .zip(command.iter().skip(1))
+        .filter(|(flag, value)| {
+            flag.starts_with("--") && !flag.contains('=') && !value.starts_with("--")
+        })
+        .map(|(flag, _)| flag.as_str())
+        .collect()
+}
+
+#[test]
+fn model_value_is_bound_to_its_flag_in_one_argument() {
+    let command = build(options().model("m"));
+    assert!(has(&command, "--model=m"));
+    assert!(!has(&command, "--model"));
+}
+
+#[test]
+fn every_typed_option_value_is_bound_in_the_equals_form() {
+    let every = build(
+        options()
+            .system_prompt("You are terse.")
+            .tools(["Read", "Bash"])
+            .allowed_tools(["Read", "Bash(git status)"])
+            .disallowed_tools(["Write", "WebFetch"])
+            .max_turns(3)
+            .max_budget_usd(2.0)
+            .model("claude-sonnet-5-5")
+            .fallback_model("claude-haiku-5-5")
+            .permission_mode(PermissionMode::AcceptEdits)
+            .continue_conversation(true)
+            .resume("11111111-2222-4333-8444-555555555555")
+            .session_id("66666666-7777-4888-8999-000000000000")
+            .settings("{\"permissions\": {\"allow\": [\"Read\"]}}")
+            .add_dirs(["/work/extra", "/work/more"])
+            .mcp_servers_delivery(McpServersDelivery::Argv)
+            .mcp_server(
+                "local",
+                McpStdioServerConfig::new("node").args(["server.js"]),
+            )
+            .include_partial_messages(true)
+            .setting_sources([SettingSource::User, SettingSource::Project])
+            .extra_arg("replay-user-messages", None)
+            .extra_arg("debug-file", Some("/work/debug.log"))
+            .thinking(ThinkingConfig::enabled(2048))
+            .effort(EffortLevel::High)
+            .output_format(json!({
+                "type": "json_schema",
+                "schema": {"type": "object", "properties": {"answer": {"type": "string"}}}
+            })),
+    );
+    assert_eq!(
+        flags_with_a_separate_value(&every),
+        [
+            "--output-format",
+            "--system-prompt",
+            "--settings",
+            "--mcp-config",
+            "--debug-file",
+            "--input-format"
+        ]
+    );
+    for flag in [
+        "--tools=",
+        "--allowedTools=",
+        "--disallowedTools=",
+        "--max-turns=",
+        "--max-budget-usd=",
+        "--model=",
+        "--fallback-model=",
+        "--permission-mode=",
+        "--resume=",
+        "--session-id=",
+        "--add-dir=",
+        "--setting-sources=",
+        "--max-thinking-tokens=",
+        "--effort=",
+        "--json-schema=",
+    ] {
+        assert!(has_prefix(&every, flag), "{flag} in {every:?}");
+    }
+
+    let other = build(
+        options()
+            .strict_mcp_config(true)
+            .betas([SdkBeta::Context1m20250807])
+            .permission_prompt_tool_name("mcp__auth__approve")
+            .include_hook_events(true)
+            .fork_session(true)
+            .resume("11111111-2222-4333-8444-555555555555")
+            .resume_session_at("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+            .resume_drops_turn("ffffffff-0000-4111-8222-333333333333")
+            .max_thinking_tokens(4096)
+            .task_budget(TaskBudget::new(50_000))
+            .plugins([
+                SdkPluginConfig::local("/work/plugins/one"),
+                SdkPluginConfig::local("/work/plugins/two"),
+            ]),
+    );
+    assert_eq!(
+        flags_with_a_separate_value(&other),
+        ["--output-format", "--system-prompt", "--input-format"]
+    );
+    for flag in [
+        "--betas=",
+        "--permission-prompt-tool=",
+        "--resume-session-at=",
+        "--resume-drops-turn=",
+        "--max-thinking-tokens=",
+        "--task-budget=",
+        "--plugin-dir=",
+    ] {
+        assert!(has_prefix(&other, flag), "{flag} in {other:?}");
+    }
+}
+
+#[test]
+fn an_empty_tools_list_is_bound_as_an_empty_value() {
+    let command = build(options().tools(Vec::<String>::new()));
+    assert!(has(&command, "--tools="));
+    assert!(!has(&command, "--tools"));
+}
+
+#[cfg(unix)]
+#[test]
+fn add_dirs_keep_the_bytes_of_a_path_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+    let raw = PathBuf::from(OsStr::from_bytes(b"/data/\xff\xfe"));
+    let arguments = SubprocessTransport::new(
+        options()
+            .add_dirs([PathBuf::from("/first"), raw])
+            .build()
+            .unwrap(),
+    )
+    .command_arguments()
+    .unwrap();
+    let directories: Vec<Vec<u8>> = arguments
+        .into_iter()
+        .map(OsStringExt::into_vec)
+        .filter(|argument| argument.starts_with(b"--add-dir"))
+        .collect();
+    assert_eq!(
+        directories,
+        [
+            b"--add-dir=/first".to_vec(),
+            b"--add-dir=/data/\xff\xfe".to_vec()
+        ]
+    );
+}
+
+#[test]
+fn a_model_named_like_a_cli_flag_cannot_switch_that_flag_on() {
+    let command = build(options().model("--ignore-persisted-trust"));
+    assert!(has(&command, "--model=--ignore-persisted-trust"));
+    assert!(!has(&command, "--ignore-persisted-trust"));
+}
+
+#[test]
+fn inline_settings_json_is_a_separate_argument() {
+    let command = build(options().settings("{\"model\": \"m\"}"));
+    let index = command.iter().position(|a| a == "--settings").unwrap();
+    assert_eq!(command[index + 1], "{\"model\": \"m\"}");
+}
+
+#[test]
+fn a_dash_leading_settings_path_is_bound_in_the_equals_form() {
+    let command = build(options().settings("-local.json"));
+    assert!(has(&command, "--settings=-local.json"));
+    assert!(!has(&command, "--settings"));
+}
+
+#[test]
+fn a_dash_leading_system_prompt_file_is_bound_in_the_equals_form() {
+    let command =
+        build(options().system_prompt(SystemPrompt::File(SystemPromptFile::new("-x.md"))));
+    assert!(has(&command, "--system-prompt-file=-x.md"));
+    assert!(!has(&command, "-x.md"));
+}
+
+#[test]
+fn a_dash_leading_mcp_config_path_is_bound_in_the_equals_form() {
+    let command = build(options().mcp_servers(McpServers::Path(PathBuf::from("-servers.json"))));
+    assert!(has(&command, "--mcp-config=-servers.json"));
+    assert!(!has(&command, "--mcp-config"));
+}
+
+#[test]
+fn a_lone_dash_extra_arg_value_stays_a_separate_argument() {
+    let command = build(options().extra_arg("input", Some("-")));
+    let index = command.iter().position(|a| a == "--input").unwrap();
+    assert_eq!(command[index + 1], "-");
+    assert!(!has(&command, "--input=-"));
+}
+
+#[test]
+fn a_dash_leading_extra_arg_named_like_a_flag_is_bound_in_the_equals_form() {
+    let command = build(options().extra_arg("resume", Some("--version")));
+    assert!(has(&command, "--resume=--version"));
+    assert!(!has(&command, "--version"));
 }
 
 #[test]
@@ -706,6 +1019,7 @@ fn sandbox_alone_becomes_the_settings_object() {
                     "allowLocalBinding": true,
                     "allowUnixSockets": ["/var/run/docker.sock"],
                 },
+                "failIfUnavailable": true,
             }
         })
     );
@@ -713,7 +1027,66 @@ fn sandbox_alone_becomes_the_settings_object() {
     let minimal = build(options().sandbox(SandboxSettings::new().enabled(true)));
     assert_eq!(
         settings_value(&minimal),
-        json!({"sandbox": {"enabled": true}})
+        json!({"sandbox": {"enabled": true, "failIfUnavailable": true}})
+    );
+}
+
+#[test]
+fn an_enabled_sandbox_fails_closed_unless_the_program_says_otherwise() {
+    let enabled = build(options().sandbox(SandboxSettings::new().enabled(true)));
+    assert_eq!(
+        settings_value(&enabled)["sandbox"]["failIfUnavailable"],
+        json!(true)
+    );
+
+    for sandbox in [
+        SandboxSettings::new().enabled(false),
+        SandboxSettings::new().auto_allow_bash_if_sandboxed(true),
+    ] {
+        let command = build(options().sandbox(sandbox));
+        assert!(
+            settings_value(&command)["sandbox"]
+                .get("failIfUnavailable")
+                .is_none(),
+            "{command:?}"
+        );
+    }
+}
+
+#[test]
+fn a_fail_if_unavailable_value_the_program_set_is_kept() {
+    let from_option = build(
+        options().sandbox(
+            SandboxSettings::new()
+                .enabled(true)
+                .extra_field("failIfUnavailable", false),
+        ),
+    );
+    assert_eq!(
+        settings_value(&from_option)["sandbox"]["failIfUnavailable"],
+        json!(false)
+    );
+
+    let from_settings = build(
+        options()
+            .settings("{\"sandbox\": {\"failIfUnavailable\": false}}")
+            .sandbox(SandboxSettings::new().enabled(true)),
+    );
+    assert_eq!(
+        settings_value(&from_settings)["sandbox"]["failIfUnavailable"],
+        json!(false)
+    );
+
+    let null = build(
+        options().sandbox(
+            SandboxSettings::new()
+                .enabled(true)
+                .extra_field("failIfUnavailable", Value::Null),
+        ),
+    );
+    assert_eq!(
+        settings_value(&null),
+        json!({"sandbox": {"enabled": true, "failIfUnavailable": null}})
     );
 }
 
@@ -733,7 +1106,11 @@ fn sandbox_is_merged_into_inline_settings() {
         json!({
             "permissions": {"allow": ["Bash(ls:*)"]},
             "verbose": true,
-            "sandbox": {"enabled": true, "excludedCommands": ["git", "docker"]},
+            "sandbox": {
+                "enabled": true,
+                "excludedCommands": ["git", "docker"],
+                "failIfUnavailable": true,
+            },
         })
     );
 }
@@ -772,107 +1149,79 @@ fn sandbox_network_and_ignored_violations_pass_through() {
     );
 }
 
+/// Builds the arguments of `builder` through `connect` against a CLI path
+/// that does not exist, so an error of any kind but `Config` means the
+/// options were accepted and a spawn was tried.
+fn connect_error(builder: ClaudeAgentOptionsBuilder) -> Error {
+    let options = builder.cli_path("/nonexistent/claude-cli").build().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let client = claude_agent_rust_sdk::ClaudeSdkClient::new(options);
+        client.connect().await.unwrap_err()
+    })
+}
+
+fn assert_settings_file_refused(error: &Error) {
+    assert_eq!(error.kind(), ErrorKind::Config, "{error}");
+    let message = error.to_string();
+    assert!(message.contains("settings"), "{message}");
+    assert!(message.contains("sandbox"), "{message}");
+}
+
 #[test]
-fn sandbox_reads_a_relative_settings_file_from_the_working_directory() {
+fn sandbox_with_a_settings_file_path_is_refused_before_the_cli_starts() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(
         directory.path().join("settings.json"),
-        "{\"permissions\": {\"deny\": [\"Bash\"]}}",
+        "{\"sandbox\": {\"failIfUnavailable\": false}}",
     )
     .unwrap();
-    let command = build(
+    let error = connect_error(
         options()
             .settings("settings.json")
             .sandbox(SandboxSettings::new().enabled(true))
             .cwd(directory.path()),
     );
-    assert_eq!(
-        settings_value(&command),
-        json!({"permissions": {"deny": ["Bash"]}, "sandbox": {"enabled": true}})
-    );
+    assert_settings_file_refused(&error);
 }
 
 #[test]
-fn sandbox_reads_a_relative_settings_file_from_the_process_directory_without_a_cwd() {
-    let file = tempfile::Builder::new()
-        .prefix("sandbox-settings-")
-        .suffix(".json")
-        .tempfile_in(".")
-        .unwrap();
-    std::fs::write(file.path(), "{\"model\": \"m\"}").unwrap();
-    let name = file
-        .path()
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
-    let command = build(
+fn sandbox_with_a_missing_settings_file_gets_the_same_refusal_without_reading_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let error = connect_error(
         options()
-            .settings(name)
+            .settings(directory.path().join("missing.json").to_string_lossy())
             .sandbox(SandboxSettings::new().enabled(true)),
     );
-    assert_eq!(
-        settings_value(&command),
-        json!({"model": "m", "sandbox": {"enabled": true}})
-    );
+    assert_settings_file_refused(&error);
 }
 
 #[test]
-fn sandbox_reads_an_absolute_settings_path_whatever_the_working_directory() {
-    let directory = tempfile::tempdir().unwrap();
-    let file = directory.path().join("settings.json");
-    std::fs::write(&file, "{\"permissions\": {\"deny\": [\"Bash\"]}}").unwrap();
-    let command = build(
+fn sandbox_with_an_extra_args_settings_file_path_is_refused_before_the_cli_starts() {
+    let error = connect_error(
         options()
-            .settings(file.to_string_lossy())
-            .sandbox(SandboxSettings::new().enabled(true))
-            .cwd(directory.path().join("elsewhere")),
+            .extra_args([("settings", Some("extra.json".to_owned()))])
+            .sandbox(SandboxSettings::new().enabled(true)),
     );
-    assert_eq!(
-        settings_value(&command)["permissions"],
-        json!({"deny": ["Bash"]})
-    );
+    assert_settings_file_refused(&error);
 }
 
 #[test]
-fn sandbox_tolerates_a_byte_order_mark_in_the_settings_file() {
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(
-        directory.path().join("settings.json"),
-        "\u{feff}{\"permissions\": {\"deny\": [\"Bash\"]}}",
-    )
-    .unwrap();
-    let command = build(
-        options()
-            .settings("settings.json")
-            .sandbox(SandboxSettings::new().enabled(true))
-            .cwd(directory.path()),
-    );
-    assert_eq!(
-        settings_value(&command)["permissions"],
-        json!({"deny": ["Bash"]})
-    );
+fn a_settings_file_path_without_a_sandbox_option_is_sent_as_given() {
+    let command = build(options().settings("missing-settings.json"));
+    assert_eq!(value_of(&command, "--settings"), "missing-settings.json");
 }
 
 #[test]
 fn sandbox_with_unloadable_settings_is_an_error_that_hides_inline_content() {
-    let cases: [(&str, Option<&str>); 5] = [
-        ("missing.json", None),
-        (".", None),
-        ("settings.json", Some("{not json")),
-        ("settings.json", Some("[1, 2]")),
-        ("{\"env\": {\"KEY\": \"secret-value\",}}", None),
-    ];
-    for (settings, contents) in cases {
-        let directory = tempfile::tempdir().unwrap();
-        if let Some(contents) = contents {
-            std::fs::write(directory.path().join(settings), contents).unwrap();
-        }
+    for settings in ["{\"env\": {\"KEY\": \"secret-value\",}}", "{not json}"] {
         let result = try_command(
             options()
                 .settings(settings)
-                .sandbox(SandboxSettings::new().enabled(true))
-                .cwd(directory.path()),
+                .sandbox(SandboxSettings::new().enabled(true)),
         );
         match result {
             Err(error) if error.kind() == ErrorKind::Spawn => {
@@ -907,7 +1256,7 @@ fn sandbox_option_keeps_the_settings_keys_it_leaves_out_and_wins_on_shared_scala
     );
     assert_eq!(
         merged,
-        json!({"enabled": true, "allowUnsandboxedCommands": false})
+        json!({"enabled": true, "allowUnsandboxedCommands": false, "failIfUnavailable": true})
     );
 }
 
@@ -996,7 +1345,7 @@ fn sandbox_option_adds_to_deny_lists_and_replaces_every_other_list() {
 }
 
 #[test]
-fn sandbox_option_nulls_leave_the_settings_value_and_null_list_items_are_dropped() {
+fn sandbox_option_nulls_replace_the_settings_value_and_null_list_items_are_kept() {
     let settings = json!({"sandbox": {
         "filesystem": {"allowWrite": ["/tmp"], "denyRead": ["/a"]},
         "ripgrep": {"command": "rg"},
@@ -1010,10 +1359,16 @@ fn sandbox_option_nulls_leave_the_settings_value_and_null_list_items_are_dropped
     assert_eq!(
         merged_sandbox(&settings, sandbox),
         json!({
-            "filesystem": {"allowWrite": ["/tmp"], "denyRead": ["/a", "/b"]},
-            "ripgrep": {"command": "rg"},
+            "filesystem": {"allowWrite": null, "denyRead": ["/a", null, "/b"]},
+            "ripgrep": null,
         })
     );
+}
+
+#[test]
+fn a_null_extra_key_of_the_sandbox_option_reaches_the_cli() {
+    let command = build(options().sandbox(SandboxSettings::new().extra_field("x", Value::Null)));
+    assert_eq!(settings_value(&command), json!({"sandbox": {"x": null}}));
 }
 
 #[test]
@@ -1083,7 +1438,7 @@ fn sandbox_option_that_restricts_domains_drops_the_settings_proxy_ports() {
 }
 
 #[test]
-fn sandbox_merge_adds_no_key_and_keeps_the_settings_key_order() {
+fn sandbox_merge_keeps_the_settings_key_order_and_appends_new_keys() {
     let settings = r#"{"model":"m","sandbox":{"network":{"allowLocalBinding":true},"enabled":false},"verbose":true}"#;
     let command = build(
         options()
@@ -1092,14 +1447,14 @@ fn sandbox_merge_adds_no_key_and_keeps_the_settings_key_order() {
     );
     assert_eq!(
         settings_value(&command),
-        json!({"model": "m", "sandbox": {"network": {"allowLocalBinding": true}, "enabled": true}, "verbose": true})
+        json!({"model": "m", "sandbox": {"network": {"allowLocalBinding": true}, "enabled": true, "failIfUnavailable": true}, "verbose": true})
     );
     // Without `preserve-order`, serde_json sorts the keys whatever the merge
     // does, so only the content is checked there.
     if cfg!(feature = "preserve-order") {
         assert_eq!(
             value_of(&command, "--settings"),
-            r#"{"model":"m","sandbox":{"network":{"allowLocalBinding":true},"enabled":true},"verbose":true}"#
+            r#"{"model": "m", "sandbox": {"network": {"allowLocalBinding": true}, "enabled": true, "failIfUnavailable": true}, "verbose": true}"#
         );
     }
 }
@@ -1112,7 +1467,7 @@ fn sandbox_merge_treats_a_settings_sandbox_that_is_not_an_object_as_empty() {
                 &json!({"sandbox": sandbox}),
                 SandboxSettings::new().enabled(true)
             ),
-            json!({"enabled": true}),
+            json!({"enabled": true, "failIfUnavailable": true}),
             "{sandbox}"
         );
     }
@@ -1138,28 +1493,7 @@ fn sandbox_merges_into_extra_args_settings_and_sends_one_settings_flag() {
     assert_eq!(settings_flags(&command), 1);
     assert_eq!(
         settings_value(&command),
-        json!({"sandbox": {"allowUnsandboxedCommands": false, "enabled": true}})
-    );
-}
-
-#[test]
-fn sandbox_reads_an_extra_args_settings_file_with_a_byte_order_mark() {
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(
-        directory.path().join("extra.json"),
-        "\u{feff}{\"model\": \"m\", \"sandbox\": {\"excludedCommands\": [\"git\"]}}",
-    )
-    .unwrap();
-    let command = build(
-        options()
-            .extra_args([("settings", Some("extra.json".to_owned()))])
-            .sandbox(SandboxSettings::new().enabled(true))
-            .cwd(directory.path()),
-    );
-    assert_eq!(settings_flags(&command), 1);
-    assert_eq!(
-        settings_value(&command),
-        json!({"model": "m", "sandbox": {"excludedCommands": ["git"], "enabled": true}})
+        json!({"sandbox": {"allowUnsandboxedCommands": false, "enabled": true, "failIfUnavailable": true}})
     );
 }
 
@@ -1174,7 +1508,7 @@ fn sandbox_uses_the_settings_option_over_extra_args_settings_and_drops_the_extra
     assert_eq!(settings_flags(&command), 1);
     assert_eq!(
         settings_value(&command),
-        json!({"model": "option", "sandbox": {"enabled": true}})
+        json!({"model": "option", "sandbox": {"enabled": true, "failIfUnavailable": true}})
     );
 }
 
@@ -1203,33 +1537,29 @@ fn sandbox_with_valueless_extra_args_settings_sends_only_the_sandbox() {
     assert_eq!(settings_flags(&command), 1);
     assert_eq!(
         settings_value(&command),
-        json!({"sandbox": {"enabled": true}})
+        json!({"sandbox": {"enabled": true, "failIfUnavailable": true}})
     );
 }
 
 #[test]
 fn sandbox_with_unloadable_extra_args_settings_fails_before_spawning() {
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join("list.json"), "[1, 2]").unwrap();
-    let with = |settings: &str| {
-        try_command(
-            options()
-                .extra_args([("settings", Some(settings.to_owned()))])
-                .sandbox(SandboxSettings::new().enabled(true))
-                .cwd(directory.path()),
-        )
-        .unwrap_err()
-    };
+    let list = try_command(
+        options()
+            .extra_args([("settings", Some("[1, 2]".to_owned()))])
+            .sandbox(SandboxSettings::new().enabled(true)),
+    );
+    assert_settings_file_refused(&list.unwrap_err());
 
-    let missing = with("missing.json");
-    assert_eq!(missing.kind(), ErrorKind::Spawn);
-    assert!(missing.to_string().contains("missing.json"), "{missing}");
-
-    let list = with("list.json");
-    assert_eq!(list.kind(), ErrorKind::Spawn);
+    let object = try_command(
+        options()
+            .extra_args([("settings", Some("{\"a\": [1, 2}".to_owned()))])
+            .sandbox(SandboxSettings::new().enabled(true)),
+    )
+    .unwrap_err();
+    assert_eq!(object.kind(), ErrorKind::Spawn);
     assert!(
-        list.to_string().contains("settings must be a JSON object"),
-        "{list}"
+        object.to_string().contains("Failed to load settings"),
+        "{object}"
     );
 }
 
@@ -1244,7 +1574,7 @@ fn tools_forms() {
     let preset = build(options().tools(ToolsPreset::ClaudeCode));
     assert_eq!(value_of(&preset, "--tools"), "default");
 
-    assert!(!has(&build(options()), "--tools"));
+    assert!(!has_prefix(&build(options()), "--tools="));
 }
 
 #[test]
@@ -1279,11 +1609,9 @@ fn plugins_must_be_local() {
         SdkPluginConfig::local("/plugins/one"),
         SdkPluginConfig::local("/plugins/two"),
     ]));
-    let directories: Vec<&String> = command
+    let directories: Vec<&str> = command
         .iter()
-        .zip(command.iter().skip(1))
-        .filter(|(flag, _)| *flag == "--plugin-dir")
-        .map(|(_, value)| value)
+        .filter_map(|argument| argument.strip_prefix("--plugin-dir="))
         .collect();
     assert_eq!(directories, ["/plugins/one", "/plugins/two"]);
 
@@ -1305,9 +1633,9 @@ fn output_format_emits_the_schema_only_for_json_schema() {
         json!({"type": "json_schema", "schema": null}),
         json!("json_schema"),
     ] {
-        assert!(!has(
+        assert!(!has_prefix(
             &build(options().output_format(other)),
-            "--json-schema"
+            "--json-schema="
         ));
     }
 }
@@ -1322,10 +1650,9 @@ fn json_values_reach_the_cli_with_their_keys_in_the_order_written() {
     });
     let command =
         build(options().output_format(json!({"type": "json_schema", "schema": schema.clone()})));
-    assert_eq!(value_of(&command, "--json-schema"), schema.to_string());
-    assert!(
-        value_of(&command, "--json-schema")
-            .starts_with(r#"{"type":"object","properties":{"reasoning""#)
+    assert_eq!(
+        value_of(&command, "--json-schema"),
+        r#"{"type": "object", "properties": {"reasoning": {"type": "string"}, "answer": {"type": "string"}}, "required": ["reasoning", "answer"]}"#
     );
 }
 
@@ -1464,6 +1791,7 @@ fn keys_the_crate_does_not_model_reach_the_cli_in_sandbox_and_mcp_settings() {
                 "enabled": true,
                 "network": {"futureNetworkKey": "on"},
                 "allowNestedUserNamespaces": true,
+                "failIfUnavailable": true,
             }
         })
     );
