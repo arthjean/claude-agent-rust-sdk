@@ -978,7 +978,7 @@ fn console_window_of_the_cli(scope: &str) -> String {
 
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
-    let mut host = std::process::Command::new(std::env::current_exe().unwrap());
+    let mut host = common::host_command();
     host.args([
         "host_process_for_the_console_window_test",
         "--exact",

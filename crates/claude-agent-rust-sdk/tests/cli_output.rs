@@ -636,7 +636,7 @@ fn host_output(
     environment: &[(&str, &str)],
     closed_stderr: bool,
 ) -> (String, String) {
-    let mut host = std::process::Command::new(std::env::current_exe().unwrap());
+    let mut host = common::host_command();
     host.args([
         "host_process_for_the_output_tests",
         "--exact",

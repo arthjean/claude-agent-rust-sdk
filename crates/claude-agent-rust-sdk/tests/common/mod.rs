@@ -38,6 +38,19 @@ pub fn fake_claude() -> PathBuf {
         .clone()
 }
 
+/// A command that runs this test binary again, as a host process, with
+/// the path of the fake CLI already resolved.
+///
+/// Without it, each host would run `cargo build` for the fake CLI, and
+/// cargo copies the binary in place on every build when its build
+/// directory lies on another file system: a test executing the fake at
+/// that moment gets `ETXTBSY` or finds no file.
+pub fn host_command() -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.env(FAKE_CLAUDE_VARIABLE, fake_claude());
+    command
+}
+
 fn build_fake_claude() -> PathBuf {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut build = Command::new(cargo);

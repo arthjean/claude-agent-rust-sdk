@@ -36,7 +36,7 @@ fn runs_in_a_clean_environment(name: &str) -> bool {
     {
         return true;
     }
-    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    let mut command = common::host_command();
     command.args([name, "--exact", "--nocapture"]);
     for variable in AMBIENT_VARIABLES {
         command.env_remove(variable);

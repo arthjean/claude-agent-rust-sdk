@@ -205,7 +205,7 @@ fn host_process_for_the_missing_projects_directory_test() {
 fn rename_without_a_projects_directory_reports_the_session_as_not_found() {
     let root = tempfile::tempdir().unwrap();
     let config_dir = root.path().join("nonexistent");
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
+    let output = common::host_command()
         .args([
             "host_process_for_the_missing_projects_directory_test",
             "--exact",

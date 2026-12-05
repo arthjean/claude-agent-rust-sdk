@@ -596,7 +596,7 @@ fn waiting_host(
     fake: &Fake,
     prepare: impl FnOnce(&mut std::process::Command),
 ) -> (std::process::Child, u32) {
-    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    let mut command = common::host_command();
     command
         .args([
             "host_process_that_waits_with_a_session_open",
@@ -657,7 +657,7 @@ fn host_process_that_leaves_with_a_session_open() {
 
 /// Runs [`host_process_that_leaves_with_a_session_open`] to its end.
 fn leaving_host(fake: &Fake, mode: &str, prepare: impl FnOnce(&mut std::process::Command)) {
-    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    let mut command = common::host_command();
     command
         .args([
             "host_process_that_leaves_with_a_session_open",
@@ -819,7 +819,7 @@ fn a_program_that_exits_without_closing_gives_its_sessions_sigterm() {
             fake_claude().display()
         ),
     );
-    let mut host = std::process::Command::new(std::env::current_exe().unwrap());
+    let mut host = common::host_command();
     host.args([
         "host_process_for_the_exit_test",
         "--exact",
@@ -863,7 +863,7 @@ fn a_cli_that_ignores_the_end_of_its_input_ends_when_the_program_exits() {
             fake_claude().display()
         ),
     );
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
+    let status = common::host_command()
         .args([
             "host_process_for_the_exit_test",
             "--exact",
@@ -894,7 +894,7 @@ fn a_cli_that_ignores_the_end_of_its_input_ends_when_the_program_exits() {
 #[test]
 fn the_process_dies_when_its_parent_dies_abruptly() {
     let fake = Fake::new(json!({"read_stdin": false, "steps": [{"sleep_ms": 120_000}]}));
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
+    let output = common::host_command()
         .args([
             "host_process_for_the_parent_death_test",
             "--exact",
