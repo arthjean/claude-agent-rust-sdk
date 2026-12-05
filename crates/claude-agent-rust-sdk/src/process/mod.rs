@@ -1,4 +1,4 @@
-//! Spawning and supervision of the CLI process tree.
+//! Spawning and supervision of the CLI process, or of its process tree.
 //!
 //! A supervisor task owns the child. It publishes the exit code, and runs
 //! the bounded shutdown when asked to or when every handle to the process
@@ -6,11 +6,35 @@
 //! [`SHUTDOWN_STEP`]. Because the task is detached, the shutdown finishes
 //! even when the caller that requested it is cancelled.
 //!
-//! When the task itself is dropped, as when the runtime shuts down because
-//! the program returns from `main`, nothing can wait any more: on Unix the
-//! process group gets `SIGTERM`, so the CLI ends its transcript and exits,
-//! and the child is not killed on drop; on Windows the Job Object, closed
-//! with its handle, ends every process at once.
+//! What the steps signal follows [`ProcessScope`]:
+//!
+//! - [`ProcessScope::Child`], the default, follows both references. The
+//!   Python SDK starts the CLI with `anyio.open_process` and no new
+//!   session, group or creation flag (`subprocess_cli.py:828-836`), closes
+//!   it with `terminate()` then `kill()` on the child only (`:984-1001`),
+//!   and at interpreter exit sends `SIGTERM` to each live child, or calls
+//!   `terminate()` on Windows (`:68-82`). The TypeScript SDK 0.3.335 spawns
+//!   with `stdio:["pipe","pipe","pipe"]` and no `detached`, closes with
+//!   `kill("SIGTERM")` then `kill("SIGKILL")` on the child, and at exit
+//!   sends `SIGTERM`, or on Windows ends the child's stdin
+//!   (`try{e.stdin.end()}catch{}else e.kill("SIGTERM")`), which the crate
+//!   follows (the parity rule's R3(a)): Windows closes the pipe to the
+//!   CLI's input when the program exits.
+//! - [`ProcessScope::Tree`] keeps the tree supervision that was the
+//!   default before [`ProcessScope`] existed: an own process group
+//!   signaled as a whole, the parent-death signal on Linux, and on Windows a kill-on-close Job Object, a hidden console
+//!   window and an own console process group.
+//!
+//! With either scope the crate keeps one guard neither reference has
+//! (clause R0(e) of the parity rule): a transport or session the program
+//! drops without closing still ends the CLI process, through the shutdown
+//! above, where the Python SDK leaves it running until the interpreter
+//! exits. When the task itself is dropped, as when the runtime shuts down
+//! because the program returns from `main`, nothing can wait any more: on
+//! Unix the CLI (with [`ProcessScope::Tree`], its group) gets `SIGTERM`, so
+//! it ends its transcript and exits, and the child is not killed on drop;
+//! on Windows the child is killed on drop (with [`ProcessScope::Tree`], the
+//! Job Object, closed with its handle, ends every process at once).
 
 pub(crate) mod sys;
 
@@ -23,6 +47,10 @@ use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, timeout, timeout_at};
 
 use sys::ProcessTree;
+
+#[cfg(any(windows, test))]
+use crate::cli::Platform;
+use crate::types::ProcessScope;
 
 pub(crate) use sys::run_as_user;
 
@@ -80,11 +108,31 @@ pub(crate) struct Streams {
     pub(crate) stderr: Option<ChildStderr>,
 }
 
-pub(crate) async fn spawn(mut command: Command) -> io::Result<Spawned> {
+/// `CREATE_NO_WINDOW`: the child gets no console, not even a hidden one.
+#[cfg(any(windows, test))]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// `CREATE_NEW_PROCESS_GROUP`: the child leads its own console process
+/// group, so a Ctrl+C typed in the console does not reach it.
+#[cfg(any(windows, test))]
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+/// The creation flags the CLI is started with on `platform`. With
+/// [`ProcessScope::Child`] Windows gets none, as the Python SDK passes none:
+/// the CLI shares the program's console and console process group. Other
+/// platforms have no creation flags.
+#[cfg(any(windows, test))]
+pub(crate) const fn creation_flags(scope: ProcessScope, platform: Platform) -> u32 {
+    match (platform, scope) {
+        (Platform::Windows, ProcessScope::Tree) => CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+        _ => 0,
+    }
+}
+
+pub(crate) async fn spawn(mut command: Command, scope: ProcessScope) -> io::Result<Spawned> {
     command.kill_on_drop(cfg!(windows));
-    sys::prepare(&mut command);
-    let mut child = spawn_child(command).await?;
-    let tree = ProcessTree::attach(&child);
+    sys::prepare(&mut command, scope);
+    let mut child = spawn_child(command, scope).await?;
+    let tree = ProcessTree::attach(&child, scope);
     let id = child.id();
     let streams = Streams {
         stdin: child.stdin.take(),
@@ -111,13 +159,18 @@ pub(crate) async fn spawn(mut command: Command) -> io::Result<Spawned> {
 }
 
 #[cfg(not(target_os = "linux"))]
-async fn spawn_child(mut command: Command) -> io::Result<Child> {
+async fn spawn_child(mut command: Command, _scope: ProcessScope) -> io::Result<Child> {
     command.spawn()
 }
 
+/// Only [`ProcessScope::Tree`] arms the parent-death signal, so only it
+/// needs the spawning thread.
 #[cfg(target_os = "linux")]
-async fn spawn_child(command: Command) -> io::Result<Child> {
-    spawn_thread::spawn(command).await
+async fn spawn_child(mut command: Command, scope: ProcessScope) -> io::Result<Child> {
+    match scope {
+        ProcessScope::Tree => spawn_thread::spawn(command).await,
+        _ => command.spawn(),
+    }
 }
 
 /// Spawning thread for Linux.
@@ -179,7 +232,10 @@ mod spawn_thread {
     /// no CLI runs on unsupervised. Dropping the child leaves its exit
     /// status to the runtime, which reaps orphaned children.
     fn abandon(child: &Child) {
-        drop(super::ProcessTree::attach(child));
+        drop(super::ProcessTree::attach(
+            child,
+            crate::types::ProcessScope::Tree,
+        ));
     }
 
     pub(super) async fn spawn(mut command: Command) -> io::Result<Child> {
@@ -265,6 +321,43 @@ fn exit_code(status: ExitStatus) -> i32 {
     status.code().unwrap_or(UNKNOWN_EXIT_CODE)
 }
 
+#[cfg(test)]
+mod flag_tests {
+    use super::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, creation_flags};
+    use crate::cli::Platform;
+    use crate::types::ProcessScope;
+
+    #[test]
+    fn the_child_scope_starts_the_cli_on_windows_with_no_creation_flag() {
+        let flags = creation_flags(ProcessScope::Child, Platform::Windows);
+        assert_eq!(flags & CREATE_NEW_PROCESS_GROUP, 0);
+        assert_eq!(flags & CREATE_NO_WINDOW, 0);
+        assert_eq!(flags, 0);
+    }
+
+    #[test]
+    fn the_tree_scope_hides_the_console_and_starts_a_console_process_group_on_windows() {
+        assert_eq!(
+            creation_flags(ProcessScope::Tree, Platform::Windows),
+            CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+        );
+        assert_eq!(creation_flags(ProcessScope::Tree, Platform::Unix), 0);
+        assert_eq!(creation_flags(ProcessScope::Child, Platform::Unix), 0);
+    }
+
+    /// The constants are the values `windows-sys` gives.
+    #[cfg(windows)]
+    #[test]
+    fn the_creation_flags_are_the_ones_windows_defines() {
+        use windows_sys::Win32::System::Threading;
+        assert_eq!(CREATE_NO_WINDOW, Threading::CREATE_NO_WINDOW);
+        assert_eq!(
+            CREATE_NEW_PROCESS_GROUP,
+            Threading::CREATE_NEW_PROCESS_GROUP
+        );
+    }
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::time::Duration;
@@ -283,7 +376,7 @@ mod tests {
         command
             .arg("-c")
             .arg(format!("sleep 0.5; touch '{}'", survived.display()));
-        super::sys::prepare(&mut command);
+        super::sys::prepare(&mut command, crate::types::ProcessScope::Tree);
         let spawning = super::spawn_thread::spawn(command);
         assert!(
             futures_util::FutureExt::now_or_never(spawning).is_none(),

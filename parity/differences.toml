@@ -502,25 +502,15 @@ category = "deliberate"
 reason = "A Rust enum has no subclasses; the predicates keep the Python meaning without nesting kinds."
 test = "crates/claude-agent-rust-sdk/tests/errors.rs::result_error_is_a_process_failure_and_cli_not_found_a_connection_failure"
 
-[behavior.separate-process-group]
-summary = "Where the CLI process is placed"
-python = "The CLI is spawned in the process group of the program, and on Windows in its console, so a Ctrl+C in the terminal reaches it directly."
-rust = "On Unix the CLI leads its own process group; on Windows it starts with `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`, so no console window opens for it and it has a console process group of its own. A terminal Ctrl+C reaches it on neither; the session ends through the transport instead. On Unix the group is in the background of the terminal of the program: a tool the CLI runs that reads `/dev/tty` (a `sudo` or `ssh` prompt) is stopped by `SIGTTIN` instead of prompting, as measured under a pseudo-terminal (state `T` against `S` for a child of the program's own group). Closing the session still ends such a tool at once: the `SIGTERM` to the group is followed by `SIGCONT`."
-ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:828-836"
-anchor = "self._process = await anyio.open_process("
-category = "deliberate"
-reason = "A group of its own lets the SDK end the CLI and every process it started in one signal. The CLI of a session reads its prompts from a pipe, not the terminal, so only a tool that opens the terminal itself is affected; in the same group it would read the keystrokes of the program's own terminal interface."
-test = "crates/claude-agent-rust-sdk/tests/shutdown.rs::the_process_leads_its_own_process_group @unix"
-
-[behavior.process-tree-ended]
-summary = "Processes the CLI started"
-python = "Only the direct child is signaled, and an atexit hook cleans up at interpreter exit."
-rust = "The CLI and its descendants end with the session: a Job Object on Windows, the process group on Unix, a parent-death signal on Linux. A process the agent starts in the background (`nohup server &`) is in that tree and ends with the session too, unless it leaves the group (`setsid`). On Unix, what is left in the group when the CLI exits gets `SIGTERM`, then `SIGKILL` 5 s later if it is still running, so it can clean up; on Windows the job is terminated at once. When the runtime stops with a session open, or the program leaves through `exit` (returning from `main`, `std::process::exit`) without closing it, the Unix group gets `SIGTERM`, as the Python atexit hook sends to the child; an abort runs no hook in either SDK."
-ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:72-82"
-anchor = "p.send_signal(signal.SIGTERM)"
+[behavior.dropped-session-ends-cli]
+summary = "A transport, session or runtime the program drops without closing"
+python = "Nothing ends the CLI: a transport dropped without `close()` leaves it running until the interpreter exits, when the `atexit` hook sends it `SIGTERM` (on Windows `terminate()`)."
+rust = "The CLI process ends with either `ProcessScope`: a dropped transport or session runs the shutdown of `close()` (wait, terminate, kill) on a detached task; a dropped runtime sends the CLI `SIGTERM` on Unix and kills it on Windows (`kill_on_drop`). Only the CLI process is ended by default; `ProcessScope::Tree` ends its process tree too."
+ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:68-82"
+anchor = "def _kill_active_children() -> None:"
 category = "rust-more-robust"
-reason = "A tool process the CLI started must not outlive the session, and a stdio MCP server or a tool process that a CLI killed by a signal could not stop would otherwise be orphaned; the grace period gives a background server the time the CLI itself gets to clean up."
-test = "crates/claude-agent-rust-sdk/tests/shutdown.rs::descendants_end_with_the_session"
+reason = "Clause R0(e) keeps this guard: without it, a CLI is left running after its session is gone, as `subprocess_cli.py:68-82` allows until the interpreter exits, and a long-running program that drops sessions accumulates CLI processes. No row of `parity/behaviors.toml` scores this path, so the entry names no `rows` and keeps the category of a guard beyond both references."
+test = "crates/claude-agent-rust-sdk/tests/shutdown.rs::dropping_the_transport_without_closing_still_ends_the_process"
 
 [behavior.shadow-warning-per-session]
 summary = "The warning that `can_use_tool` is shadowed"
@@ -894,12 +884,12 @@ test = "crates/claude-agent-rust-sdk/tests/sdk_mcp.rs::raw_schema_whose_type_is_
 [behavior.no-bundled-cli]
 summary = "Where the CLI comes from when `cli_path` is not set"
 python = "The wheel bundles the CLI of its release for each platform, and `_find_cli` runs that one first, before `PATH` and the known install locations."
-rust = "The crate bundles no CLI and downloads none. It runs the one in the directory reserved for it (`~/.local/share/claude-agent-rust-sdk/cli`, or the platform equivalent), then the one on `PATH`, then the known install locations; the README and the migration guide say how to pin a release there."
+rust = "The crate bundles no CLI. With the opt-in `install-cli` feature, `cli::install_cli()` downloads `CLI_VERSION` into `<reserved>/<CLI_VERSION>/` (`~/.local/share/claude-agent-rust-sdk/cli/<version>`, or the platform equivalent), after checking the release manifest's signature against the key of the CLI's updater and the binary's SHA-256, and writes `claude.version` beside it, as the wheel does. Discovery runs that release first, then a CLI placed in the reserved directory itself, then the one on `PATH`, then the known install locations."
 ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:275"
 anchor = "bundled_cli = self._find_bundled_cli()"
 category = "deliberate"
-reason = "A crate cannot carry the CLI: the binary is about 380 MB per platform (2.1.329 on Linux x86-64) and crates.io refuses packages over 10 MB, and a build script that downloads it would run Anthropic's binary distribution from every build. The reserved directory keeps the lookup order of a bundled CLI for whoever installs one there. An opt-in installer is described in `tasks/parity-audit-2-decisions.md`."
-test = "crates/claude-agent-rust-sdk/src/lib.rs::cli::tests::managed_install_directory_takes_precedence_over_path"
+reason = "A crate cannot carry the CLI: the binary is about 420 MB per platform (2.1.335 on Linux x86-64) and crates.io refuses packages over 10 MB, and a build script that downloads it would run Anthropic's binary distribution from every build. The installer is a call the program makes, and the versioned directory keeps the lookup order of a bundled CLI: the pinned release first."
+test = "crates/claude-agent-rust-sdk/src/lib.rs::cli::tests::the_pinned_release_of_the_reserved_directory_is_found_first"
 
 [behavior.lone-surrogate-escape]
 summary = "A line of CLI output that escapes a lone UTF-16 surrogate (`\\ud83d`)"

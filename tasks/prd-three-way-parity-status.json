@@ -41,7 +41,7 @@
     {
       "id": "EP-025",
       "title": "Process lifecycle and the pinned CLI",
-      "status": "TODO",
+      "status": "BLOCKED",
       "priority": "P1",
       "stories_total": 5,
       "stories_done": 0
@@ -384,12 +384,12 @@
       "id": "US-111",
       "title": "Signal only the child by default on Unix; tree kill on request",
       "epic": "EP-025",
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "priority": "P1",
       "blocked_by": [
         "US-092"
       ],
-      "started_at": null,
+      "started_at": "2026-12-05",
       "completed_at": null,
       "reviewed_at": null
     },
@@ -397,13 +397,13 @@
       "id": "US-112",
       "title": "Share the console and end stdin at exit by default on Windows",
       "epic": "EP-025",
-      "status": "TODO",
+      "status": "BLOCKED",
       "priority": "P1",
       "blocked_by": [
         "US-092",
         "US-111"
       ],
-      "started_at": null,
+      "started_at": "2026-12-05",
       "completed_at": null,
       "reviewed_at": null
     },
@@ -411,12 +411,12 @@
       "id": "US-113",
       "title": "Skip quoted PATH entries on Windows",
       "epic": "EP-025",
-      "status": "TODO",
+      "status": "BLOCKED",
       "priority": "P1",
       "blocked_by": [
         "US-092"
       ],
-      "started_at": null,
+      "started_at": "2026-12-05",
       "completed_at": null,
       "reviewed_at": null
     },
@@ -424,12 +424,12 @@
       "id": "US-114",
       "title": "Install the pinned CLI on request",
       "epic": "EP-025",
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "priority": "P1",
       "blocked_by": [
         "US-092"
       ],
-      "started_at": null,
+      "started_at": "2026-12-05",
       "completed_at": null,
       "reviewed_at": null
     },
@@ -437,13 +437,13 @@
       "id": "US-115",
       "title": "Verify the signed release manifest",
       "epic": "EP-025",
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "priority": "P1",
       "blocked_by": [
         "US-092",
         "US-114"
       ],
-      "started_at": null,
+      "started_at": "2026-12-05",
       "completed_at": null,
       "reviewed_at": null
     },

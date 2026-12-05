@@ -247,7 +247,7 @@ Both take these keys too:
 - `rule`: `R0`, `R1`, `R2`, `R3a` to `R3d`, `R4`, `R5`, or `R5-excluded`. A class `S` row is `R4`.
 - `status`: `aligned` (Rust does what the rule selects), `gap`, `out` (R4: listed, not scored) or `excluded` (R5-excluded). R4 rows are `out` and R5-excluded rows `excluded`.
 - `story`: on a gap only, the `US-NNN` story of `tasks/prd-three-way-parity.md` that closes it.
-- `evidence`: on an aligned row, the proof: a Rust test as `cargo xtask parity-tests` prints it (platform suffix included), or `parity/cases/<case>.json`. `parity-check` fails when the test does not exist or is an `#[ignore]`d test no CI step runs, and when the case file does not exist.
+- `evidence`: on an aligned row, the proof: a Rust test as `cargo xtask parity-tests` prints it (platform suffix included), or `parity/cases/<case>.json`; a list of them when the proof differs by platform (a Unix test and a Windows test, for example). `parity-check` fails when the test does not exist or is an `#[ignore]`d test no CI step runs, and when the case file does not exist.
 - `reason`: on an `out` or `excluded` row, why.
 - `themes`: the wire themes (`D01` to `D50`) the row scores; a theme listed here has no table of its own and adds nothing to the score.
 - `audit`: on a feature, the audit ids the item stands for, so no behavior is scored twice.

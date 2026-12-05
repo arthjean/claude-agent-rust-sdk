@@ -233,8 +233,12 @@ to the CLI, as the Python `otel` extra does.
 - The bundled CLI: the crate runs the `claude` executable installed on the
   machine, or the one `cli_path` names, and logs a warning when its version
   is not the tested one (`CLI_VERSION`). To pin a release as the wheel does,
-  set `cli_path` or place the executable in the install directory the crate
-  reserves (see `cli::find_cli`), which is searched before `PATH`.
+  set `cli_path`, place the executable in the install directory the crate
+  reserves (see `cli::find_cli`), which is searched before `PATH`, or turn
+  on the `install-cli` feature and call `cli::install_cli().await`, which
+  installs `CLI_VERSION` in `<reserved>/<CLI_VERSION>/`, searched first,
+  after checking the release manifest's signature and the binary's
+  SHA-256.
 - The TypeScript-only features (`startup`, `prewarm`, `setMcpServers`, and
   similar) are out of scope, as they are for the Python SDK.
 

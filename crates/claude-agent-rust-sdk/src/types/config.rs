@@ -774,6 +774,38 @@ pub enum McpServersDelivery {
     Argv,
 }
 
+/// Which processes the crate supervises: the CLI alone, as the Python and
+/// TypeScript SDKs do, or the whole tree the CLI starts.
+///
+/// With either value, a session, transport or runtime the program drops
+/// without closing still ends the CLI process itself: neither reference
+/// does that (the Python SDK leaves the CLI of a dropped transport running
+/// until the interpreter exits), so the crate keeps it as one of the guards
+/// the parity rule lets it hold.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ProcessScope {
+    /// The CLI is a plain child of the program, as under both references:
+    /// it stays in the program's process group (on Windows, its console
+    /// and console process group), so Ctrl+C reaches it, and only the CLI
+    /// itself is signaled, by `close()`, by a dropped session, and, at
+    /// program exit, with `SIGTERM` on Unix. On Windows it sees the end of
+    /// its input when the program exits. Processes the CLI started in the
+    /// background are left to the CLI, and a program killed abruptly
+    /// leaves its CLI to notice the end of its input.
+    #[default]
+    Child,
+    /// The CLI leads a process tree the crate ends as a whole: on Unix
+    /// the CLI leads its own process group, which `close()`, a dropped
+    /// session and program exit signal as a group, and on Linux it gets
+    /// `SIGTERM` when the program dies; on Windows it runs without a
+    /// console window, in its own console process group, inside a Job
+    /// Object that ends every process in it when the session ends or the
+    /// program dies. Processes left in the tree after the CLI exits are
+    /// ended too.
+    Tree,
+}
+
 /// The servers of a map split by the way they reach the CLI.
 pub(crate) struct McpServersSplit<'a> {
     /// The servers written into `--mcp-config`.

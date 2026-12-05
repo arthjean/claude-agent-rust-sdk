@@ -56,6 +56,7 @@ fn every_kind_can_be_built_and_displays_its_message() {
         ErrorKind::Io,
         ErrorKind::SessionStore,
         ErrorKind::StoreUnsupported,
+        ErrorKind::CliInstall,
     ];
     for kind in kinds {
         let error = Error::new(kind, format!("{kind:?} happened"));

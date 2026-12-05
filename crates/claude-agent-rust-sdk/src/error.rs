@@ -126,6 +126,12 @@ pub enum ErrorKind {
     /// A session store does not implement an optional method the operation
     /// needs. [`Error::unsupported_operation`] names it.
     StoreUnsupported,
+    /// The installer of the `install-cli` feature could not install the
+    /// pinned CLI: the release manifest was unsigned, tampered with or
+    /// unreadable, it had no binary for this platform, a download failed,
+    /// or the binary did not match its digest. The message names what
+    /// failed.
+    CliInstall,
 }
 
 /// Every failure this crate reports.
@@ -462,6 +468,11 @@ impl Error {
                 ..Detail::default()
             },
         )
+    }
+
+    #[cfg(any(feature = "install-cli", test))]
+    pub(crate) fn cli_install(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::CliInstall, message)
     }
 
     pub(crate) fn config(message: impl Into<String>) -> Self {
@@ -889,10 +900,11 @@ mod tests {
             Error::io("write", std::io::Error::other("disk")),
             Error::session_store("append", "down".into()),
             Error::from(UnsupportedStoreOperation { operation: "list" }),
+            Error::cli_install("bad digest"),
         ]
     }
 
-    const KINDS: usize = 17;
+    const KINDS: usize = 18;
 
     /// `(is_process, is_cli_connection)` as the Python hierarchy decides it.
     fn expected(kind: ErrorKind) -> (bool, bool) {
@@ -912,7 +924,8 @@ mod tests {
             | ErrorKind::SessionNotFound
             | ErrorKind::Io
             | ErrorKind::SessionStore
-            | ErrorKind::StoreUnsupported => (false, false),
+            | ErrorKind::StoreUnsupported
+            | ErrorKind::CliInstall => (false, false),
         }
     }
 

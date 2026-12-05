@@ -2,13 +2,16 @@
 //!
 //! [`find_cli`] searches, in order: the install directory reserved for this
 //! crate, the directories of `PATH`, then the locations the official
-//! installers use. The crate installs nothing there itself; a CLI placed
-//! there wins over `PATH`. The `cli_path` option, when set,
-//! bypasses the search.
+//! installers use. In the reserved directory, `<reserved>/<CLI_VERSION>/`
+//! comes first, where `install_cli()` (feature `install-cli`) puts the
+//! release the crate is tested against, then the directory itself, where a
+//! program may place a release of its choice; a CLI placed there wins over
+//! `PATH`. The `cli_path` option, when set, bypasses the search.
 //!
 //! On Windows only a native `claude.exe` is accepted, and only absolute
 //! `PATH` entries are searched, so the working directory never provides the
-//! executable. Batch scripts (`.bat`, `.cmd`) are refused: Windows runs
+//! executable. `PATH` is split on `;` as written, as the Python SDK splits
+//! it, so an entry written with quotes is not absolute and is skipped. Batch scripts (`.bat`, `.cmd`) are refused: Windows runs
 //! them through `cmd.exe`, which re-parses the whole command line and can
 //! execute commands injected through argument values.
 
@@ -16,6 +19,12 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
+
+#[cfg(feature = "install-cli")]
+mod install;
+#[cfg(feature = "install-cli")]
+#[cfg_attr(docsrs, doc(cfg(feature = "install-cli")))]
+pub use install::{CliInstaller, install_cli};
 
 const MANAGED_DIR_NAME: &str = "claude-agent-rust-sdk";
 const MANAGED_CLI_SUBDIR: &str = "cli";
@@ -36,6 +45,10 @@ const NOT_FOUND_WINDOWS: &str = "Claude Code not found. Install the native claud
     ClaudeAgentOptions::builder().cli_path(\"C:\\\\path\\\\to\\\\claude.exe\")\n\
     \n(npm install -g @anthropic-ai/claude-code produces a claude.cmd shim, which this SDK \
     refuses to run on Windows.)";
+
+/// Appended to the not-found message when the `install-cli` feature is on.
+const INSTALL_HINT: &str = "\n\nOr install the release this crate is tested against, where it \
+    looks first:\n  claude_agent_rust_sdk::cli::install_cli().await";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Platform {
@@ -61,7 +74,7 @@ impl Platform {
 }
 
 /// Directory reserved for a CLI installed for this crate, searched before
-/// `PATH`. The crate installs nothing there itself. The directory is
+/// `PATH`. The crate writes there only through `install_cli()`. It is
 /// `%LOCALAPPDATA%\claude-agent-rust-sdk\cli` on Windows,
 /// `~/Library/Application Support/claude-agent-rust-sdk/cli` on macOS, and
 /// `$XDG_DATA_HOME/claude-agent-rust-sdk/cli` (default
@@ -96,8 +109,14 @@ fn absolute_from_env(name: &str) -> Option<PathBuf> {
 /// `%LOCALAPPDATA%\claude-agent-rust-sdk\cli` on Windows,
 /// `~/Library/Application Support/claude-agent-rust-sdk/cli` on macOS, and
 /// `$XDG_DATA_HOME/claude-agent-rust-sdk/cli` (default
-/// `~/.local/share/claude-agent-rust-sdk/cli`) elsewhere. The crate never
-/// writes there.
+/// `~/.local/share/claude-agent-rust-sdk/cli`) elsewhere. Within it,
+/// `<CLI_VERSION>/claude` (`claude.exe` on Windows), the release this crate
+/// is tested against, comes before `claude` itself. Then come the
+/// directories of `PATH` and the locations the official installers use.
+///
+/// The crate writes into the reserved directory only when the program
+/// calls `install_cli()` of the `install-cli` feature, which installs
+/// [`CLI_VERSION`](crate::CLI_VERSION) in `<reserved>/<CLI_VERSION>/`.
 ///
 /// # Errors
 ///
@@ -162,7 +181,12 @@ impl CliLocator {
     pub(crate) fn find(&self) -> Result<PathBuf> {
         let name = self.platform.cli_name();
         if let Some(managed) = &self.managed_dir {
-            let candidate = managed.join(name);
+            let pinned = managed.join(crate::CLI_VERSION).join(name);
+            let candidate = if pinned.is_file() {
+                pinned
+            } else {
+                managed.join(name)
+            };
             if candidate.is_file() {
                 tracing::info!(path = %candidate.display(), "using the Claude Code CLI of the reserved install directory");
                 return Ok(candidate);
@@ -182,20 +206,22 @@ impl CliLocator {
         if search_path.is_empty() {
             return None;
         }
-        std::env::split_paths(search_path).find_map(|directory| match self.platform {
-            Platform::Windows => {
-                let candidate = directory.join(name);
-                (directory.is_absolute() && candidate.is_file()).then_some(candidate)
-            }
-            Platform::Unix => {
-                let candidate = if directory.as_os_str().is_empty() {
-                    PathBuf::from(name)
-                } else {
-                    directory.join(name)
-                };
-                is_executable_file(&candidate).then_some(candidate)
-            }
-        })
+        split_search_path(search_path, self.platform)
+            .into_iter()
+            .find_map(|directory| match self.platform {
+                Platform::Windows => {
+                    let candidate = directory.join(name);
+                    (directory.is_absolute() && candidate.is_file()).then_some(candidate)
+                }
+                Platform::Unix => {
+                    let candidate = if directory.as_os_str().is_empty() {
+                        PathBuf::from(name)
+                    } else {
+                        directory.join(name)
+                    };
+                    is_executable_file(&candidate).then_some(candidate)
+                }
+            })
     }
 
     fn known_locations(&self) -> Vec<PathBuf> {
@@ -226,7 +252,28 @@ impl CliLocator {
             Platform::Windows => NOT_FOUND_WINDOWS,
             Platform::Unix => NOT_FOUND_UNIX,
         };
+        if cfg!(feature = "install-cli") {
+            return Error::cli_not_found(Some(&format!("{message}{INSTALL_HINT}")), None);
+        }
         Error::cli_not_found(Some(message), None)
+    }
+}
+
+/// The entries of a `PATH` value, each kept as written, as Python's
+/// `os.environ["PATH"].split(os.pathsep)` gives them
+/// (`subprocess_cli.py:280-289`). On Windows the value is split on `;`
+/// without removing quotes, where `std::env::split_paths` removes them: a
+/// quoted entry (`"C:\Tools\Claude"`) is then not absolute and is skipped,
+/// as Python's `os.path.isabs` check skips it (`subprocess_cli.py:288`). On Unix nothing is quoted, and the value is split on
+/// `:` as `split_paths` does, without converting it to UTF-8.
+fn split_search_path(value: &std::ffi::OsStr, platform: Platform) -> Vec<PathBuf> {
+    match platform {
+        Platform::Windows => value
+            .to_string_lossy()
+            .split(';')
+            .map(PathBuf::from)
+            .collect(),
+        Platform::Unix => std::env::split_paths(value).collect(),
     }
 }
 
@@ -268,6 +315,56 @@ pub(crate) fn reject_windows_batch_cli(cli_path: &Path, platform: Platform) -> R
 
 #[cfg(test)]
 mod tests {
+    /// Python splits `PATH` on `;` without removing quotes and searches
+    /// only absolute entries (`subprocess_cli.py:280-289`): an empty, a
+    /// quoted and a relative entry are kept as written, and none of them is
+    /// searched.
+    #[test]
+    fn windows_path_entries_are_kept_as_written_and_only_absolute_ones_are_searched() {
+        let root = tempfile::tempdir().unwrap();
+        let quoted_dir = root.path().join("quoted");
+        add(&quoted_dir, "claude.exe");
+        add(&root.path().join("relative"), "claude.exe");
+        let plain_dir = root.path().join("plain");
+        let plain = add(&plain_dir, "claude.exe");
+        let quoted = format!("\"{}\"", quoted_dir.display());
+        let value = OsString::from(format!(";;{quoted};relative;{}", plain_dir.display()));
+
+        let entries = super::split_search_path(&value, Platform::Windows);
+        assert_eq!(
+            entries,
+            [
+                PathBuf::new(),
+                PathBuf::new(),
+                PathBuf::from(&quoted),
+                PathBuf::from("relative"),
+                plain_dir.clone(),
+            ]
+        );
+        let searched: Vec<&PathBuf> = entries.iter().filter(|entry| entry.is_absolute()).collect();
+        assert_eq!(searched, [&plain_dir]);
+
+        let mut locator = locator(Platform::Windows, root.path(), &[]);
+        locator.search_path = Some(value);
+        assert_eq!(locator.find().unwrap(), plain);
+        locator.search_path = Some(OsString::from(format!(";;{quoted};relative")));
+        not_found_message(locator.find());
+    }
+
+    #[test]
+    fn unix_path_entries_are_split_on_colons() {
+        let value = std::ffi::OsString::from("/usr/bin::\"/opt/q\":rel");
+        assert_eq!(
+            super::split_search_path(&value, Platform::Unix),
+            [
+                PathBuf::from("/usr/bin"),
+                PathBuf::new(),
+                PathBuf::from("\"/opt/q\""),
+                PathBuf::from("rel"),
+            ]
+        );
+    }
+
     #[test]
     fn an_unset_path_searches_the_system_path_on_unix_and_nothing_on_windows() {
         let set = std::ffi::OsString::from("/opt/tools");
@@ -303,10 +400,25 @@ mod tests {
         path
     }
 
+    /// A `PATH` value of `entries`, joined with the separator of
+    /// `platform`.
+    fn path_value(platform: Platform, entries: &[PathBuf]) -> OsString {
+        match platform {
+            Platform::Windows => OsString::from(
+                entries
+                    .iter()
+                    .map(|entry| entry.to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join(";"),
+            ),
+            Platform::Unix => std::env::join_paths(entries).unwrap(),
+        }
+    }
+
     fn locator(platform: Platform, root: &Path, entries: &[PathBuf]) -> CliLocator {
         CliLocator {
             platform,
-            search_path: Some(std::env::join_paths(entries).unwrap()),
+            search_path: Some(path_value(platform, entries)),
             home: Some(root.join("home")),
             managed_dir: None,
             system_cli: root.join("usr").join("local").join("bin").join("claude"),
@@ -339,19 +451,21 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let exe = add(&root.path().join("bin"), "claude.exe");
         let mut locator = locator(Platform::Windows, root.path(), &[]);
-        locator.search_path = Some(
-            std::env::join_paths([
+        locator.search_path = Some(path_value(
+            Platform::Windows,
+            &[
                 PathBuf::new(),
                 PathBuf::from("."),
                 PathBuf::from("tools"),
                 root.path().join("bin"),
-            ])
-            .unwrap(),
-        );
+            ],
+        ));
         assert_eq!(locator.find().unwrap(), exe);
 
-        locator.search_path =
-            Some(std::env::join_paths([PathBuf::new(), PathBuf::from(".")]).unwrap());
+        locator.search_path = Some(path_value(
+            Platform::Windows,
+            &[PathBuf::new(), PathBuf::from(".")],
+        ));
         not_found_message(locator.find());
     }
 
@@ -514,6 +628,41 @@ mod tests {
             let mut locator = locator(platform, root.path(), &[root.path().join("bin")]);
             locator.managed_dir = Some(root.path().join("managed"));
             assert_eq!(locator.find().unwrap(), managed);
+        }
+    }
+
+    /// The release `install_cli()` puts in `<reserved>/<CLI_VERSION>/` comes
+    /// before a CLI placed in the reserved directory itself, and both
+    /// before `PATH`, as the Python SDK runs the CLI its wheel bundles
+    /// before any other.
+    #[test]
+    fn the_pinned_release_of_the_reserved_directory_is_found_first() {
+        let root = tempfile::tempdir().unwrap();
+        for platform in [Platform::Windows, Platform::Unix] {
+            let name = platform.cli_name();
+            let managed = root.path().join("managed");
+            add(&root.path().join("bin"), name);
+            add(&managed, name);
+            let pinned = add(&managed.join(crate::CLI_VERSION), name);
+            let mut locator = locator(platform, root.path(), &[root.path().join("bin")]);
+            locator.managed_dir = Some(managed);
+            assert_eq!(locator.find().unwrap(), pinned);
+        }
+    }
+
+    /// A release of another version in the reserved directory is not the
+    /// one the crate is tested against: the search goes on to `PATH`.
+    #[test]
+    fn a_release_of_another_version_in_the_reserved_directory_is_skipped() {
+        let root = tempfile::tempdir().unwrap();
+        for platform in [Platform::Windows, Platform::Unix] {
+            let name = platform.cli_name();
+            let managed = root.path().join("managed");
+            let on_path = add(&root.path().join("bin"), name);
+            add(&managed.join("2.1.1"), name);
+            let mut locator = locator(platform, root.path(), &[root.path().join("bin")]);
+            locator.managed_dir = Some(managed);
+            assert_eq!(locator.find().unwrap(), on_path);
         }
     }
 

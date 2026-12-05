@@ -14,6 +14,7 @@
 | 1.6 | 2026-12-04 | Arthur Jean | EP-022 review: the epic outcome and the third criterion of US-099 follow changelog 1.5. The outcome no longer has the Python pin name the tested CLI release (it bundles no newer one), and the TypeScript issue gives the `cargo xtask cli-sync 2.1.N` command instead of an `upstream-sync` move with a Python tag |
 | 1.7 | 2026-12-04 | Arthur Jean | EP-023 review: the US-104 criterion on `parity/cases/thinking-tokens-zero.json` asked for one new `[wire]` entry, but the harness compares flags by name, so the case differs from Python at two locations, `arg --thinking` (Python absent) and `arg --max-thinking-tokens` (Rust absent), and a ledger entry matches one location. The criterion now asks for one entry per location, each naming R1 and the CLI's `MAX_THINKING_TOKENS` override |
 | 1.8 | 2026-12-04 | Arthur Jean | EP-024 review: three departures. (1) US-110 defines "no subscriber" as `tracing::dispatcher::has_been_set()` returning false, but `tracing-core` 0.1.36 sets that flag in `set_default` too (`src/dispatcher.rs:849`), so the definition contradicts the third criterion (a `with_default` subscriber must still let the warning print). The crate reads the default dispatcher from a fresh thread, which sees the global default only (`src/warning.rs`); the first and second criteria are read with "no global default subscriber" in that sense. (2) US-107 says TypeScript's buffered tail holds at most 4,096 characters and the redaction reads that much; in `sdk.mjs` the buffer grows by a whole read past 4,096 and is redacted, then cut to 2,048, at each such step (`this.stderrTail=Fg(Fu(this.stderrTail),iL)`), so a secret longer than the quote is replaced whole. Redacting only the last 4,096 characters at the error quoted the last 2,048 characters of a 4,500-character bearer token in clear (`cli_output.rs::a_token_longer_than_the_quote_is_left_out_even_when_it_starts_far_back`, red before the fix). The crate now buffers as TypeScript does (`QuotedTail` in `src/transport/redact.rs`, fed in parts of at most 8 KiB); a redaction past the backtrack limit makes the session quote nothing. (3) D45 is a theme of row TR72, not a row, so it carries no `evidence` of its own: TR72 names the test of the fourth criterion, and the test of the fifth stands beside it. The review also rewrote the two `typescript-differs` entries `observed.ts-stderr-chunks-*` of `parity/differences.toml`, which said US-106 would rewrite them and which `parity-diff --typescript` reported stale: three `rust-more-robust` entries `observed.stderr-text-as-written-*` (row TR72) now record the lines Rust hands on as written |
+| 1.9 | 2026-12-05 | Arthur Jean | EP-025 implementation: six departures. (1) `parity/behaviors.toml` `evidence` held one test, but US-112 names two per row; `xtask` now reads a string or a non-empty list (`xtask/src/parity/behaviors.rs`). (2) The R0(e) entry is `rust-more-robust` with no `rows`, since `rust-floor` needs an R0 row and none exists for the dropped-session guard. (3) US-111 removed `[behavior.separate-process-group]` and `[behavior.process-tree-ended]` instead of rewriting them, since US-112 removes them in the same epic. (4) The Windows "returns from `main`" test forgets its runtime and transport, because a dropped runtime kills the CLI and races the end of input. (5) The workspace policy test that needs a gap row with a story now picks one from the live ledger instead of the hard-coded TR87. (6) US-114 adds license exceptions to `deny.toml` for the TLS stack (ISC, BSD-3-Clause, CDLA-Permissive-2.0), and `rustls` 0.23.48 deprecates its `ring` provider for lacking post-quantum key exchange; the installer keeps it with an `#[expect(deprecated)]` whose reason states that the files are public and their integrity rests on the signature and the digest. The installer also refuses a signed manifest naming another version, as the CLI's updater does (`version_mismatch`). Windows-only criteria of US-112 and US-113 are compiled for `x86_64-pc-windows-msvc` but await the Windows CI job. |
 
 ## Problem Statement
 
@@ -1307,25 +1308,25 @@ By default the CLI is a plain child of the program, as in both references: it sh
 - `parity/differences.toml:210-228` (`[behavior.separate-process-group]`, `[behavior.process-tree-ended]`); `parity/tests.toml:114-117`, `:1147`.
 
 **Acceptance Criteria:**
-- [ ] `ClaudeAgentOptions` has `process_scope` of a new `#[non_exhaustive]` enum `ProcessScope { Child, Tree }`, with `Child` as the default and a builder setter
-- [ ] On Unix, given default options, when a session is connected, then the CLI's process group is the program's (`ps -o pgid=`)
-- [ ] On Unix, given default options and a host process that leads its own group, when the test sends `SIGINT` to that group, then the CLI receives it and exits
-- [ ] On Unix, given default options and a process the CLI started in the background, when `close()` returns, then that process is still running (the test ends it)
-- [ ] On Unix, given default options and a CLI that ignores `SIGTERM`, when `close()` runs, then the CLI is killed within the escalation steps and no other process is signaled
-- [ ] On Unix, given default options, when a host process returns from `main` with a session open, then the CLI gets `SIGTERM`, sent to its process id
-- [ ] On Unix, given default options, when the transport is dropped without `close()`, then the CLI process ends (`tests/shutdown.rs:89` run with the child scope)
-- [ ] On Unix, given default options, when the runtime is dropped with a session open, then the CLI gets `SIGTERM` sent to its process id and ends (`tests/shutdown.rs:529` run with the child scope)
-- [ ] On Unix, given default options and a CLI that ignores the end of its input, when a host process leaves through `exit` with a session open, then the CLI ends (`tests/shutdown.rs:437` run with the child scope)
-- [ ] On Linux, given default options, when the host process that started the session is killed with `SIGKILL`, then the CLI is not signaled by the crate: no parent-death signal is armed (the test ends the CLI)
-- [ ] On Unix, given `ProcessScope::Tree`, when the tests of `tests/shutdown.rs` that cover the group, the descendants and the parent-death signal run, then they pass as today
-- [ ] On Unix, given `ProcessScope::Tree`, when a session is connected, then the CLI leads its own process group
-- [ ] On Unix, given default options and a CLI killed by a signal, when the session reads its output, then the error is still a retryable `Process` error (`tests/shutdown.rs:597`)
-- [ ] On Windows, given either scope, when the tests of `tests/shutdown.rs` and `tests/transport.rs` run, then they pass as today: the Windows supervision is unchanged until US-112
-- [ ] The rustdoc of `ProcessScope` describes both scopes and states that both end the CLI process when the session is dropped
-- [ ] The module docs of `src/process/mod.rs` and of the Unix part of `src/process/sys.rs` name the upstream lines each scope follows
-- [ ] `[behavior.separate-process-group]` and `[behavior.process-tree-ended]` describe the tree supervision as what `ProcessScope::Tree` gives, and the `parity/tests.toml` entries that name renamed tests are updated
-- [ ] `parity/differences.toml` has a `[behavior]` entry that records under R0(e) that a dropped transport or runtime ends the CLI process, names the failure it stops (a CLI left running after its session is gone, as `subprocess_cli.py:68-82` allows until the interpreter exits), and names the test of the seventh criterion
-- [ ] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` that states the new default on Unix, that a dropped session still ends the CLI, and that `ProcessScope::Tree` restores the previous supervision
+- [x] `ClaudeAgentOptions` has `process_scope` of a new `#[non_exhaustive]` enum `ProcessScope { Child, Tree }`, with `Child` as the default and a builder setter
+- [x] On Unix, given default options, when a session is connected, then the CLI's process group is the program's (`ps -o pgid=`) *(`the_cli_stays_in_the_process_group_of_the_program`)*
+- [x] On Unix, given default options and a host process that leads its own group, when the test sends `SIGINT` to that group, then the CLI receives it and exits *(`an_interrupt_sent_to_the_program_group_reaches_the_cli`)*
+- [x] On Unix, given default options and a process the CLI started in the background, when `close()` returns, then that process is still running (the test ends it) *(`a_process_the_cli_started_outlives_close`)*
+- [x] On Unix, given default options and a CLI that ignores `SIGTERM`, when `close()` runs, then the CLI is killed within the escalation steps and no other process is signaled *(`a_cli_deaf_to_sigterm_is_killed_and_nothing_else_is_signaled`)*
+- [x] On Unix, given default options, when a host process returns from `main` with a session open, then the CLI gets `SIGTERM`, sent to its process id *(`a_program_that_leaves_with_a_session_open_tells_its_cli_to_end`)*
+- [x] On Unix, given default options, when the transport is dropped without `close()`, then the CLI process ends (`tests/shutdown.rs:89` run with the child scope)
+- [x] On Unix, given default options, when the runtime is dropped with a session open, then the CLI gets `SIGTERM` sent to its process id and ends (`tests/shutdown.rs:529` run with the child scope)
+- [x] On Unix, given default options and a CLI that ignores the end of its input, when a host process leaves through `exit` with a session open, then the CLI ends (`tests/shutdown.rs:437` run with the child scope)
+- [x] On Linux, given default options, when the host process that started the session is killed with `SIGKILL`, then the CLI is not signaled by the crate: no parent-death signal is armed (the test ends the CLI) *(`the_cli_outlives_a_parent_killed_abruptly`)*
+- [x] On Unix, given `ProcessScope::Tree`, when the tests of `tests/shutdown.rs` that cover the group, the descendants and the parent-death signal run, then they pass as today
+- [x] On Unix, given `ProcessScope::Tree`, when a session is connected, then the CLI leads its own process group
+- [x] On Unix, given default options and a CLI killed by a signal, when the session reads its output, then the error is still a retryable `Process` error (`tests/shutdown.rs:597`)
+- [ ] On Windows, given either scope, when the tests of `tests/shutdown.rs` and `tests/transport.rs` run, then they pass as today: the Windows supervision is unchanged until US-112 *(Superseded within the epic: US-112 changed the Windows default, so the Windows tests of the child scope are new, not "as today"; the Tree-scope tests are unchanged. Run awaits the Windows job of CI.)*
+- [x] The rustdoc of `ProcessScope` describes both scopes and states that both end the CLI process when the session is dropped
+- [x] The module docs of `src/process/mod.rs` and of the Unix part of `src/process/sys.rs` name the upstream lines each scope follows
+- [x] `[behavior.separate-process-group]` and `[behavior.process-tree-ended]` describe the tree supervision as what `ProcessScope::Tree` gives, and the `parity/tests.toml` entries that name renamed tests are updated *(Departure: US-112 removes both entries, so they were removed here rather than rewritten; the Tree supervision is described in the rustdoc of `ProcessScope::Tree` and the module docs of `src/process`.)*
+- [x] `parity/differences.toml` has a `[behavior]` entry that records under R0(e) that a dropped transport or runtime ends the CLI process, names the failure it stops (a CLI left running after its session is gone, as `subprocess_cli.py:68-82` allows until the interpreter exits), and names the test of the seventh criterion *(Departure: the entry `[behavior.dropped-session-ends-cli]` is `rust-more-robust`, not `rust-floor`, because `rust-floor` requires `rows` naming an R0 row and `parity/behaviors.toml` has none for this guard; its `reason` cites clause R0(e).)*
+- [x] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` that states the new default on Unix, that a dropped session still ends the CLI, and that `ProcessScope::Tree` restores the previous supervision
 
 #### US-112: Share the console and end stdin at exit by default on Windows
 **Description:** As a Rust application developer on Windows, I want the CLI to share my program's console and console process group by default and to see the end of its input when my program exits, as under the TypeScript SDK, while a session I drop still ends its CLI and `ProcessScope::Tree` keeps today's Job Object.
@@ -1350,21 +1351,21 @@ By default the CLI is a plain child of the program, as in both references: it sh
 - Tests: `tests/transport.rs:986` (`the_process_gets_no_console_window_even_when_its_parent_has_one`); `tests/shutdown.rs:89`, `:123` (`a_process_deaf_to_the_end_of_input_ends_at_the_first_escalation_step`), `:156`, `:295` (`dropping_the_runtime_kills_the_process`), `:492`.
 
 **Acceptance Criteria:**
-- [ ] On Windows, given default options, when a host process leaves through `std::process::exit` with a session open, then the fake CLI records the end of its stdin
-- [ ] On Windows, given default options, when a host process returns from `main` with a session open, then the fake CLI records the end of its stdin
-- [ ] On Windows, given default options, when a session is connected from a process that has a console, then the CLI is attached to that console (the test at `tests/transport.rs:986` inverted)
-- [ ] On Windows, given default options and a process the CLI started in the background, when `close()` returns, then that process is still running (the test ends it)
-- [ ] On Windows, given default options and a CLI that ignores the end of its input, when `close()` runs, then the CLI is terminated within the escalation steps and its background process is not (`tests/shutdown.rs:123` run with the child scope)
-- [ ] On Windows, given default options, when the transport is dropped without `close()`, then the CLI process ends (`tests/shutdown.rs:89` run with the child scope)
-- [ ] On Windows, given default options, when the runtime is dropped with a session open, then the CLI process is terminated (`tests/shutdown.rs:295` run with the child scope)
-- [ ] On Windows, given default options, when the host process that started the session is terminated abruptly, then the crate does not end the CLI, since no kill-on-close Job Object holds it (`tests/shutdown.rs:492` inverted; the test ends the CLI)
-- [ ] Given `ProcessScope::Child` and `Platform::Windows`, when the creation flags are chosen, then they hold neither `CREATE_NEW_PROCESS_GROUP` nor `CREATE_NO_WINDOW` (a unit test that runs on every platform)
-- [ ] On Windows, given `ProcessScope::Tree`, when the tests of `tests/shutdown.rs` that cover the descendants and the Job Object, and the test at `tests/transport.rs:986`, run, then they pass as today
-- [ ] The module docs of the Windows part of `src/process/sys.rs` name the upstream lines each scope follows
-- [ ] `[behavior.separate-process-group]` and `[behavior.process-tree-ended]` are removed, and the `parity/tests.toml` entries that name renamed tests are updated
-- [ ] The R0(e) `[behavior]` entry of US-111 also names the test of the sixth criterion
-- [ ] In `parity/behaviors.toml`, rows TR85, TR86, TR87 and TR89 are `aligned` with `evidence` naming, for TR85, the sixth criterion of US-111 and the first here; for TR86, the fourth of US-111 and the fourth here; for TR87, the third of US-111 and the ninth here; for TR89, the third here
-- [ ] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` for the new default on Windows: shared console, no separate console process group, and the end of input at exit
+- [ ] On Windows, given default options, when a host process leaves through `std::process::exit` with a session open, then the fake CLI records the end of its stdin *(Implementation and test compiled for `x86_64-pc-windows-msvc` with clippy clean; the run awaits the Windows job of CI, which needs a push.)*
+- [ ] On Windows, given default options, when a host process returns from `main` with a session open, then the fake CLI records the end of its stdin *(Departure: the host forgets its runtime and transport before returning, because a dropped runtime kills the CLI (`kill_on_drop`, seventh criterion) and that kill races the end of input.)* *(Implementation and test compiled for `x86_64-pc-windows-msvc` with clippy clean; the run awaits the Windows job of CI, which needs a push.)*
+- [ ] On Windows, given default options, when a session is connected from a process that has a console, then the CLI is attached to that console (the test at `tests/transport.rs:986` inverted) *(Implementation and test compiled for `x86_64-pc-windows-msvc` with clippy clean; the run awaits the Windows job of CI, which needs a push.)*
+- [ ] On Windows, given default options and a process the CLI started in the background, when `close()` returns, then that process is still running (the test ends it) *(Implementation and test compiled for `x86_64-pc-windows-msvc` with clippy clean; the run awaits the Windows job of CI, which needs a push.)*
+- [ ] On Windows, given default options and a CLI that ignores the end of its input, when `close()` runs, then the CLI is terminated within the escalation steps and its background process is not (`tests/shutdown.rs:123` run with the child scope) *(Implementation and test compiled for `x86_64-pc-windows-msvc` with clippy clean; the run awaits the Windows job of CI, which needs a push.)*
+- [ ] On Windows, given default options, when the transport is dropped without `close()`, then the CLI process ends (`tests/shutdown.rs:89` run with the child scope) *(Implementation and test compiled for `x86_64-pc-windows-msvc` with clippy clean; the run awaits the Windows job of CI, which needs a push.)*
+- [ ] On Windows, given default options, when the runtime is dropped with a session open, then the CLI process is terminated (`tests/shutdown.rs:295` run with the child scope) *(Implementation and test compiled for `x86_64-pc-windows-msvc` with clippy clean; the run awaits the Windows job of CI, which needs a push.)*
+- [ ] On Windows, given default options, when the host process that started the session is terminated abruptly, then the crate does not end the CLI, since no kill-on-close Job Object holds it (`tests/shutdown.rs:492` inverted; the test ends the CLI) *(Implementation and test compiled for `x86_64-pc-windows-msvc` with clippy clean; the run awaits the Windows job of CI, which needs a push.)*
+- [x] Given `ProcessScope::Child` and `Platform::Windows`, when the creation flags are chosen, then they hold neither `CREATE_NEW_PROCESS_GROUP` nor `CREATE_NO_WINDOW` (a unit test that runs on every platform) *(`process::flag_tests::the_child_scope_starts_the_cli_on_windows_with_no_creation_flag`, run on Linux)*
+- [ ] On Windows, given `ProcessScope::Tree`, when the tests of `tests/shutdown.rs` that cover the descendants and the Job Object, and the test at `tests/transport.rs:986`, run, then they pass as today *(Implementation and test compiled for `x86_64-pc-windows-msvc` with clippy clean; the run awaits the Windows job of CI, which needs a push.)*
+- [x] The module docs of the Windows part of `src/process/sys.rs` name the upstream lines each scope follows
+- [x] `[behavior.separate-process-group]` and `[behavior.process-tree-ended]` are removed, and the `parity/tests.toml` entries that name renamed tests are updated
+- [x] The R0(e) `[behavior]` entry of US-111 also names the test of the sixth criterion
+- [x] In `parity/behaviors.toml`, rows TR85, TR86, TR87 and TR89 are `aligned` with `evidence` naming, for TR85, the sixth criterion of US-111 and the first here; for TR86, the fourth of US-111 and the fourth here; for TR87, the third of US-111 and the ninth here; for TR89, the third here *(Departure: `evidence` held one test per row, so `xtask` now accepts a list of tests (`xtask/src/parity/behaviors.rs`, `Reader::one_or_more`); TR87 names its Unix test and the unit test of the ninth criterion; TR85, TR86 and TR89 name the one test that runs on every platform or, for TR89, the Windows test.)*
+- [x] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` for the new default on Windows: shared console, no separate console process group, and the end of input at exit
 
 #### US-113: Skip quoted PATH entries on Windows
 **Description:** As a Rust application developer on Windows, I want the `PATH` search to skip the entries the Python SDK skips so that a program ported from Python finds the same `claude.exe`.
@@ -1385,11 +1386,11 @@ By default the CLI is a plain child of the program, as in both references: it sh
 - Tests: `crates/claude-agent-rust-sdk/tests/discovery.rs`; the unit tests of `src/cli.rs`.
 
 **Acceptance Criteria:**
-- [ ] On Windows, given a `PATH` whose only entry holding `claude.exe` is written with quotes (`"C:\Tools\Claude"`), when `find_cli()` runs with no reserved install, then it does not return that file (a `#[cfg(windows)]` test through the public API, run by the Windows job of the CI matrix)
-- [ ] On Windows, given the same directory written without quotes, when `find_cli()` runs, then it returns its `claude.exe` (the same `#[cfg(windows)]` test file)
-- [ ] Given `Platform::Windows` and a `PATH` value holding `;;`, a quoted entry and a relative entry, when the entries are split, then each is kept as written and only absolute entries are searched (a unit test of the split that runs on every platform)
-- [ ] In `parity/behaviors.toml`, row TR50 is `aligned` with `evidence` naming the test of the first criterion
-- [ ] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` for the quoted `PATH` entries
+- [ ] On Windows, given a `PATH` whose only entry holding `claude.exe` is written with quotes (`"C:\Tools\Claude"`), when `find_cli()` runs with no reserved install, then it does not return that file (a `#[cfg(windows)]` test through the public API, run by the Windows job of the CI matrix) *(Implementation and test compiled for `x86_64-pc-windows-msvc` with clippy clean; the run awaits the Windows job of CI, which needs a push.)*
+- [ ] On Windows, given the same directory written without quotes, when `find_cli()` runs, then it returns its `claude.exe` (the same `#[cfg(windows)]` test file) *(Implementation and test compiled for `x86_64-pc-windows-msvc` with clippy clean; the run awaits the Windows job of CI, which needs a push.)*
+- [x] Given `Platform::Windows` and a `PATH` value holding `;;`, a quoted entry and a relative entry, when the entries are split, then each is kept as written and only absolute entries are searched (a unit test of the split that runs on every platform) *(`cli::tests::windows_path_entries_are_kept_as_written_and_only_absolute_ones_are_searched`; Python's absolute check is the host's `Path::is_absolute`, as before)*
+- [x] In `parity/behaviors.toml`, row TR50 is `aligned` with `evidence` naming the test of the first criterion
+- [x] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` for the quoted `PATH` entries
 
 #### US-114: Install the pinned CLI on request
 **Description:** As a Rust application developer, I want one call that installs the CLI release the crate is tested against, checked against the digest its manifest gives, where the crate looks first, so that my program runs the pinned CLI as a Python program runs the one its wheel bundles.
@@ -1424,28 +1425,28 @@ By default the CLI is a plain child of the program, as in both references: it sh
 - **Notes for the implementer:** the CLI binary is 420,069,944 bytes for 2.1.335 on Linux x86-64, and crates.io refuses crates over 10 MB. The CI matrix (`.github/workflows/ci.yml:29`) runs Linux gnu, macOS and Windows, with no musl job, so the musl branch is shown by a unit test only.
 
 **Acceptance Criteria:**
-- [ ] The crate has a feature `install-cli`, off by default, and without it the crate's dependencies are unchanged
-- [ ] `deny.toml` bans `openssl-sys`, so a dependency that would link OpenSSL fails the dependency check
-- [ ] `cli::CliInstaller` is `#[non_exhaustive]`, built with `new()`, with setters `download_base` and `install_dir` and an async `install()`; `cli::install_cli()` runs it with the defaults
-- [ ] Given a test server on loopback (plain HTTP) serving a manifest and a binary for this platform, when `install()` runs, then the binary is at `<install_dir>/<CLI_VERSION>/claude` (`claude.exe` on Windows) and the returned path names it
-- [ ] Given that install, when the directory is read, then `claude.version` beside the binary holds `CLI_VERSION`
-- [ ] On Unix, given that install, when the file mode is read, then it is executable (`0o755`)
-- [ ] Given a CLI at `<reserved>/<CLI_VERSION>/claude`, another at `<reserved>/claude` and another on `PATH`, when discovery runs, then it returns the first
-- [ ] Given only `<reserved>/<other version>/claude` and a CLI on `PATH`, when discovery runs, then it returns the one on `PATH`
-- [ ] Given a binary whose SHA-256 differs from the manifest, when `install()` runs, then it fails with an `Error` of a new kind `ErrorKind::CliInstall` whose message holds both digests, and nothing is left at the target or in a temporary file
-- [ ] Given a manifest with no entry for this platform, when `install()` runs, then it fails with `ErrorKind::CliInstall` naming the platform
-- [ ] Given a download base with `http://` on a host other than loopback, when `install()` runs, then it fails with `ErrorKind::Config` before any request
-- [ ] Given a server that closes the connection in the middle of the binary, when `install()` runs, then it fails and the target holds no partial file
-- [ ] Given an install already in place whose `claude.version` holds `CLI_VERSION` and whose digest matches the manifest, when `install()` runs, then it returns the path without downloading the binary again
-- [ ] Given two `install()` calls running at once, when both finish, then both return the same path and the binary is complete
-- [ ] Given the operating system, architecture and C library as arguments, with `linux`, `x86_64` or `aarch64` and `musl`, when the platform is chosen, then it is `linux-x64-musl` or `linux-arm64-musl`, and with `gnu` it is `linux-x64` or `linux-arm64` (a unit test of the choice that runs on every platform)
-- [ ] On each platform of the CI matrix, given the loopback test server, when `install()` runs through the public API, then the binary it requests is under the platform of the build target: `linux-x64` on the Linux job, `darwin-arm64` or `darwin-x64` on the macOS job, `win32-x64` on the Windows job (a `cfg`-gated test)
-- [ ] Given no CLI anywhere and the feature on, when `connect` runs, then it fails with `ErrorKind::CliNotFound` and no request is made, and the message names `cli::install_cli()`
-- [ ] The crate docs list the feature as ``//! - `install-cli`:`` in `src/lib.rs`, and `README.md` and the `find_cli` rustdoc describe the install and the lookup order
-- [ ] The rustdoc of `CliInstaller` says the download trusts the system's root certificates
-- [ ] `[behavior.no-bundled-cli]` describes the opt-in install and the versioned directory searched first
-- [ ] In `parity/behaviors.toml`, row TR48 is `aligned` with `evidence` naming the test of the seventh criterion
-- [ ] `CHANGELOG.md` has a `### Added` entry under `## Unreleased` for the feature, the function and the lookup order
+- [x] The crate has a feature `install-cli`, off by default, and without it the crate's dependencies are unchanged *(`cargo tree -e normal` and the features of `tokio` compared before and after with every other feature on: identical)*
+- [x] `deny.toml` bans `openssl-sys`, so a dependency that would link OpenSSL fails the dependency check *(also: license exceptions in `deny.toml` for the TLS stack only: ISC (`ring`, `untrusted`, `rustls-webpki`), BSD-3-Clause (`subtle`), CDLA-Permissive-2.0 (`webpki-root-certs`, wasm32 only))*
+- [x] `cli::CliInstaller` is `#[non_exhaustive]`, built with `new()`, with setters `download_base` and `install_dir` and an async `install()`; `cli::install_cli()` runs it with the defaults
+- [x] Given a test server on loopback (plain HTTP) serving a manifest and a binary for this platform, when `install()` runs, then the binary is at `<install_dir>/<CLI_VERSION>/claude` (`claude.exe` on Windows) and the returned path names it
+- [x] Given that install, when the directory is read, then `claude.version` beside the binary holds `CLI_VERSION`
+- [x] On Unix, given that install, when the file mode is read, then it is executable (`0o755`)
+- [x] Given a CLI at `<reserved>/<CLI_VERSION>/claude`, another at `<reserved>/claude` and another on `PATH`, when discovery runs, then it returns the first
+- [x] Given only `<reserved>/<other version>/claude` and a CLI on `PATH`, when discovery runs, then it returns the one on `PATH`
+- [x] Given a binary whose SHA-256 differs from the manifest, when `install()` runs, then it fails with an `Error` of a new kind `ErrorKind::CliInstall` whose message holds both digests, and nothing is left at the target or in a temporary file
+- [x] Given a manifest with no entry for this platform, when `install()` runs, then it fails with `ErrorKind::CliInstall` naming the platform
+- [x] Given a download base with `http://` on a host other than loopback, when `install()` runs, then it fails with `ErrorKind::Config` before any request
+- [x] Given a server that closes the connection in the middle of the binary, when `install()` runs, then it fails and the target holds no partial file
+- [x] Given an install already in place whose `claude.version` holds `CLI_VERSION` and whose digest matches the manifest, when `install()` runs, then it returns the path without downloading the binary again
+- [x] Given two `install()` calls running at once, when both finish, then both return the same path and the binary is complete
+- [x] Given the operating system, architecture and C library as arguments, with `linux`, `x86_64` or `aarch64` and `musl`, when the platform is chosen, then it is `linux-x64-musl` or `linux-arm64-musl`, and with `gnu` it is `linux-x64` or `linux-arm64` (a unit test of the choice that runs on every platform)
+- [x] On each platform of the CI matrix, given the loopback test server, when `install()` runs through the public API, then the binary it requests is under the platform of the build target: `linux-x64` on the Linux job, `darwin-arm64` or `darwin-x64` on the macOS job, `win32-x64` on the Windows job (a `cfg`-gated test) *(the Linux branch ran locally; the macOS and Windows branches await their CI jobs)*
+- [x] Given no CLI anywhere and the feature on, when `connect` runs, then it fails with `ErrorKind::CliNotFound` and no request is made, and the message names `cli::install_cli()` *(`discovery.rs::with_the_installer_the_not_found_error_names_it_and_connect_installs_nothing`: the reserved directory stays absent, since `connect` never calls the installer)*
+- [x] The crate docs list the feature as ``//! - `install-cli`:`` in `src/lib.rs`, and `README.md` and the `find_cli` rustdoc describe the install and the lookup order
+- [x] The rustdoc of `CliInstaller` says the download trusts the system's root certificates
+- [x] `[behavior.no-bundled-cli]` describes the opt-in install and the versioned directory searched first
+- [x] In `parity/behaviors.toml`, row TR48 is `aligned` with `evidence` naming the test of the seventh criterion
+- [x] `CHANGELOG.md` has a `### Added` entry under `## Unreleased` for the feature, the function and the lookup order
 
 #### US-115: Verify the signed release manifest
 **Description:** As a Rust application developer, I want the installer to check the manifest's signature as the CLI's own updater does so that a tampered mirror or download host cannot pass a binary whose digest it also rewrote.
@@ -1470,15 +1471,15 @@ By default the CLI is a plain child of the program, as in both references: it sh
 - **Notes for the implementer:** embed the public key of the pinned CLI's updater, copied from the CLI 2.1.335 binary, with a test that its SHA-256 matches the `publicKeySha256` the real sidecar of `CLI_VERSION` names (recorded once in a fixture, offline). `ring` verifies RSA PKCS#1 SHA-512 and comes with `rustls`; it can also sign with a test key read from a PKCS#8 fixture, so the tests need no key generation. The tests set their own public key through a setter that exists only with the `testing` feature.
 
 **Acceptance Criteria:**
-- [ ] Given a test server serving a manifest, a sidecar signed with the test key, and a binary, when `install()` runs with that test key, then it installs the binary
-- [ ] Given a manifest changed by one byte after signing, when `install()` runs, then it fails with `ErrorKind::CliInstall` and the binary is never requested
-- [ ] Given a missing sidecar (HTTP 404), when `install()` runs, then it fails with `ErrorKind::CliInstall`, as the CLI's updater does outside its legacy policy
-- [ ] Given a sidecar whose `publicKeySha256` is not the embedded key's, when `install()` runs, then it fails with `ErrorKind::CliInstall` whose message names both values
-- [ ] Given a sidecar that is not JSON, or whose `signature` is not base64, when `install()` runs, then it fails with `ErrorKind::CliInstall`
-- [ ] Without the `testing` feature, no public item lets a program replace the embedded key
-- [ ] The SHA-256 of the embedded key equals the `publicKeySha256` recorded in the fixture taken from the real sidecar of `CLI_VERSION`
-- [ ] The rustdoc of `cli::install_cli()` and `CliInstaller` says the manifest's signature is checked before the binary is downloaded
-- [ ] The `CHANGELOG.md` entry written for US-114 says the manifest's signature is checked
+- [x] Given a test server serving a manifest, a sidecar signed with the test key, and a binary, when `install()` runs with that test key, then it installs the binary
+- [x] Given a manifest changed by one byte after signing, when `install()` runs, then it fails with `ErrorKind::CliInstall` and the binary is never requested
+- [x] Given a missing sidecar (HTTP 404), when `install()` runs, then it fails with `ErrorKind::CliInstall`, as the CLI's updater does outside its legacy policy
+- [x] Given a sidecar whose `publicKeySha256` is not the embedded key's, when `install()` runs, then it fails with `ErrorKind::CliInstall` whose message names both values
+- [x] Given a sidecar that is not JSON, or whose `signature` is not base64, when `install()` runs, then it fails with `ErrorKind::CliInstall`
+- [x] Without the `testing` feature, no public item lets a program replace the embedded key
+- [x] The SHA-256 of the embedded key equals the `publicKeySha256` recorded in the fixture taken from the real sidecar of `CLI_VERSION` *(fixture `src/cli/fixtures/release-2.1.335-manifest.json.raw-sig.json`; the real manifest of 2.1.335 also verifies offline against the embedded key)*
+- [x] The rustdoc of `cli::install_cli()` and `CliInstaller` says the manifest's signature is checked before the binary is downloaded
+- [x] The `CHANGELOG.md` entry written for US-114 says the manifest's signature is checked
 
 ---
 

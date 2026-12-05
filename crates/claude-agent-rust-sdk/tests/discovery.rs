@@ -224,3 +224,73 @@ fn the_working_directory_and_relative_path_entries_are_never_searched_on_windows
     let message = not_found_message(find_cli().unwrap_err());
     assert!(message.starts_with("Claude Code not found."), "{message}");
 }
+
+/// A `PATH` entry written with quotes is skipped, as the Python SDK skips
+/// it: Python splits `PATH` on `;` without removing quotes and searches
+/// only absolute entries (`subprocess_cli.py:280-289`). The same directory
+/// written without quotes is found.
+#[cfg(windows)]
+#[test]
+fn a_quoted_path_entry_is_skipped_on_windows() {
+    let _serial = PROCESS_STATE
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let tools = root.path().join("Claude Tools");
+    let installed = install(&tools);
+
+    set("HOME", &home);
+    set("USERPROFILE", &home);
+    set("LOCALAPPDATA", root.path().join("local-app-data"));
+    set("XDG_DATA_HOME", root.path().join("xdg-data"));
+    assert!(!managed_dir(root.path()).join(CLI_NAME).exists());
+
+    set("PATH", format!("\"{}\"", tools.display()));
+    let message = not_found_message(find_cli().unwrap_err());
+    assert!(message.starts_with("Claude Code not found."), "{message}");
+
+    set("PATH", &tools);
+    assert_eq!(find_cli().unwrap(), installed);
+}
+
+/// With the `install-cli` feature, a machine with no CLI anywhere gets a
+/// not-found error that names `cli::install_cli()`. The connect installs
+/// nothing: it never calls the installer, so the reserved directory stays
+/// absent.
+#[cfg(feature = "install-cli")]
+#[test]
+fn with_the_installer_the_not_found_error_names_it_and_connect_installs_nothing() {
+    let _serial = PROCESS_STATE
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    if !cfg!(windows) && Path::new("/usr/local/bin/claude").is_file() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let empty = root.path().join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    set("PATH", &empty);
+    set("HOME", &home);
+    set("USERPROFILE", &home);
+    set("LOCALAPPDATA", root.path().join("local-app-data"));
+    set("XDG_DATA_HOME", root.path().join("xdg-data"));
+    let reserved = managed_dir(root.path());
+    if reserved.starts_with(root.path()) {
+        assert!(!reserved.exists());
+    }
+
+    let transport = SubprocessTransport::new(ClaudeAgentOptions::default());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let message = not_found_message(runtime.block_on(transport.connect()).unwrap_err());
+    assert!(message.contains("cli::install_cli()"), "{message}");
+    if reserved.starts_with(root.path()) {
+        assert!(!reserved.exists(), "connect installed something");
+    }
+}

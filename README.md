@@ -33,8 +33,13 @@ differences found but not yet classified.
   searches before `PATH`: `~/.local/share/claude-agent-rust-sdk/cli`
   (`$XDG_DATA_HOME` when set) on Linux,
   `~/Library/Application Support/claude-agent-rust-sdk/cli` on macOS,
-  `%LOCALAPPDATA%\claude-agent-rust-sdk\cli` on Windows. The crate never
-  writes there itself.
+  `%LOCALAPPDATA%\claude-agent-rust-sdk\cli` on Windows. With the
+  `install-cli` feature, `claude_agent_rust_sdk::cli::install_cli().await`
+  installs the release the crate is tested against in `<that
+  directory>/<version>/`, after checking the release manifest's signature
+  and the binary's SHA-256. Discovery looks there first, then in the
+  directory itself, then on `PATH`, then in the official install
+  locations. The crate writes there only through `install_cli()`.
 - Linux, macOS, or Windows.
 
 ## Authentication

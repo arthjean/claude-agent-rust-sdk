@@ -941,19 +941,27 @@ async fn the_user_option_is_refused_on_windows_and_nothing_is_spawned() {
     assert!(!transport.is_ready());
 }
 
+/// Set to the scope the host process gives its session: `tree` or
+/// `child`.
 const CONSOLE_HOST_VARIABLE: &str = "CLAUDE_AGENT_RUST_SDK_TEST_CONSOLE_HOST";
 
 #[test]
 fn host_process_for_the_console_window_test() {
-    if std::env::var_os(CONSOLE_HOST_VARIABLE).is_none() {
+    let Ok(scope) = std::env::var(CONSOLE_HOST_VARIABLE) else {
         return;
-    }
+    };
+    let scope = if scope == "tree" {
+        claude_agent_rust_sdk::ProcessScope::Tree
+    } else {
+        claude_agent_rust_sdk::ProcessScope::Child
+    };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
     runtime.block_on(async {
-        let transport = SubprocessTransport::new(stand_in_options().build().unwrap());
+        let transport =
+            SubprocessTransport::new(stand_in_options().process_scope(scope).build().unwrap());
         transport.connect().await.unwrap();
         let mut stream = transport.read_messages();
         let init = next_message(&mut stream).await;
@@ -962,9 +970,10 @@ fn host_process_for_the_console_window_test() {
     });
 }
 
+/// Runs the console host in a console of its own, and returns what the
+/// CLI of its session reported.
 #[cfg(windows)]
-#[test]
-fn the_process_gets_no_console_window_even_when_its_parent_has_one() {
+fn console_window_of_the_cli(scope: &str) -> String {
     use std::os::windows::process::CommandExt;
 
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
@@ -976,12 +985,28 @@ fn the_process_gets_no_console_window_even_when_its_parent_has_one() {
         "--nocapture",
         "--test-threads=1",
     ]);
-    host.env(CONSOLE_HOST_VARIABLE, "1");
+    host.env(CONSOLE_HOST_VARIABLE, scope);
     host.creation_flags(CREATE_NEW_CONSOLE);
     let output = host.output().unwrap();
     assert!(output.status.success(), "{output:?}");
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// With `ProcessScope::Tree`, the CLI starts with `CREATE_NO_WINDOW`.
+#[cfg(windows)]
+#[test]
+fn the_process_gets_no_console_window_even_when_its_parent_has_one() {
+    let stdout = console_window_of_the_cli("tree");
     assert!(stdout.contains("console-window=false"), "{stdout}");
+}
+
+/// By default the CLI starts with no creation flag, as the Python SDK
+/// starts it, so it is attached to the console of its parent.
+#[cfg(windows)]
+#[test]
+fn the_cli_shares_the_console_of_its_parent() {
+    let stdout = console_window_of_the_cli("child");
+    assert!(stdout.contains("console-window=true"), "{stdout}");
 }
 
 const SHADOWED_WARNING: &str = "can_use_tool will not be invoked for";

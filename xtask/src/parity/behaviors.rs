@@ -119,8 +119,9 @@ pub struct Row {
     pub status: Status,
     /// The story that closes a gap.
     pub story: Option<String>,
-    /// The proof of an aligned row.
-    pub evidence: Option<String>,
+    /// The proof of an aligned row: one test or case, or several when the
+    /// proof differs by platform. Empty when the row names none.
+    pub evidence: Vec<String>,
 }
 
 impl Row {
@@ -185,6 +186,30 @@ impl Reader<'_> {
         }
     }
 
+    /// A string, or a non-empty list of strings, as a list.
+    fn one_or_more(&mut self, name: &str) -> Vec<String> {
+        let items = match self.raw.get(name) {
+            None => return Vec::new(),
+            Some(toml::Value::String(text)) => Some(vec![text.clone()]),
+            Some(value) => value
+                .as_array()
+                .filter(|items| !items.is_empty())
+                .and_then(|items| {
+                    items
+                        .iter()
+                        .map(|item| item.as_str().map(str::to_owned))
+                        .collect::<Option<Vec<_>>>()
+                }),
+        };
+        items.unwrap_or_else(|| {
+            self.problems.push(format!(
+                "{}: `{name}` is not a string or a non-empty list of strings",
+                self.key
+            ));
+            Vec::new()
+        })
+    }
+
     fn list(&mut self, name: &str) -> Vec<String> {
         let Some(value) = self.raw.get(name) else {
             return Vec::new();
@@ -240,7 +265,7 @@ fn read_row(
     let rule = reader.text("rule").unwrap_or_default();
     let status_text = reader.text("status").unwrap_or_default();
     let story = reader.text("story");
-    let evidence = reader.text("evidence");
+    let evidence = reader.one_or_more("evidence");
     let reason = reader.text("reason");
     let mut linked = reader.list("themes");
     let themes = linked.clone();
@@ -267,7 +292,7 @@ fn read_row(
                 "{key}: only a gap names a `story`; remove it from a row that is `{status_text}`"
             )),
         }
-        if status == Status::Aligned && evidence.is_none() {
+        if status == Status::Aligned && evidence.is_empty() {
             problems.push(format!("{key}: an aligned row names its `evidence`"));
         }
         if matches!(status, Status::Out | Status::Excluded) && reason.is_none() {
@@ -603,6 +628,49 @@ evidence = "audit-2026-12-03"
             ),
             &["behaviors.TR1", "story `story-1`"],
         );
+    }
+
+    #[test]
+    fn evidence_may_list_one_proof_per_platform() {
+        let ledger = parse(
+            &behavior(
+                "TR1",
+                "",
+                &[(
+                    "evidence = \"audit-2026-12-03\"\n",
+                    "evidence = [\"tests/a.rs::unix_proof @unix\", \"tests/a.rs::windows_proof @windows\"]\n",
+                )],
+            ),
+            "fixture.toml",
+        )
+        .unwrap();
+        assert_eq!(
+            ledger.rows[0].evidence,
+            [
+                "tests/a.rs::unix_proof @unix",
+                "tests/a.rs::windows_proof @windows"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_empty_or_mixed_evidence_list_is_reported() {
+        for list in ["[]", "[\"tests/a.rs::proof\", 1]"] {
+            one_problem(
+                &behavior(
+                    "TR1",
+                    "",
+                    &[(
+                        "evidence = \"audit-2026-12-03\"\n",
+                        &format!("evidence = {list}\n"),
+                    )],
+                ),
+                &[
+                    "behaviors.TR1",
+                    "not a string or a non-empty list of strings",
+                ],
+            );
+        }
     }
 
     #[test]

@@ -273,27 +273,26 @@ fn behavior_problems(
         if row.status != behaviors::Status::Aligned {
             continue;
         }
-        let Some(evidence) = row.evidence.as_deref() else {
-            continue;
-        };
-        if evidence == behaviors::AUDIT_EVIDENCE {
-            if !baseline.contains(&key) {
+        for evidence in &row.evidence {
+            if evidence == behaviors::AUDIT_EVIDENCE {
+                if !baseline.contains(&key) {
+                    problems.push(format!(
+                        "{FILE}: `{key}` cites `{evidence}`, but only the rows of \
+                         parity/behaviors-baseline.txt may: a row aligned after the import names a \
+                         test or a case"
+                    ));
+                }
+            } else if let Some(case) = evidence.strip_prefix("parity/cases/") {
+                if !locations.parity.join("cases").join(case).is_file() {
+                    problems.push(format!(
+                        "{FILE}: `{key}` names case `{evidence}`, which does not exist"
+                    ));
+                }
+            } else if let Some(problem) = test_problem(&locations.root, tests, evidence) {
                 problems.push(format!(
-                    "{FILE}: `{key}` cites `{evidence}`, but only the rows of \
-                     parity/behaviors-baseline.txt may: a row aligned after the import names a \
-                     test or a case"
+                    "{FILE}: `{key}` names Rust test `{evidence}`, {problem}"
                 ));
             }
-        } else if let Some(case) = evidence.strip_prefix("parity/cases/") {
-            if !locations.parity.join("cases").join(case).is_file() {
-                problems.push(format!(
-                    "{FILE}: `{key}` names case `{evidence}`, which does not exist"
-                ));
-            }
-        } else if let Some(problem) = test_problem(&locations.root, tests, evidence) {
-            problems.push(format!(
-                "{FILE}: `{key}` names Rust test `{evidence}`, {problem}"
-            ));
         }
     }
     let entries = differences

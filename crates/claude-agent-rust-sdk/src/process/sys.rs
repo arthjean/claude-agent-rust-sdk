@@ -1,5 +1,6 @@
-//! Operating-system calls that keep a child process tree under control,
-//! and the user database lookups they and the resume need.
+//! Operating-system calls that keep the CLI process, or with
+//! [`ProcessScope::Tree`](crate::ProcessScope::Tree) its process tree,
+//! under control, and the user database lookups they and the resume need.
 //!
 //! This is the only module of the crate allowed to contain `unsafe` code.
 //! Every `unsafe` block is one of these:
@@ -25,6 +26,18 @@ pub(crate) use imp::may_execute;
 pub(crate) use imp::system_search_path;
 pub(crate) use imp::{ProcessTree, prepare, run_as_user};
 
+/// The Unix calls.
+///
+/// With [`ProcessScope::Child`](crate::ProcessScope::Child), the default,
+/// they follow both references: the CLI is spawned with no new session or
+/// group (Python `subprocess_cli.py:828-836`, `anyio.open_process`;
+/// TypeScript, no `detached`), `close()` signals the CLI alone
+/// (`subprocess_cli.py:984-1001`; TypeScript's `kill("SIGTERM")`, then
+/// `kill("SIGKILL")`), and the exit hook sends `SIGTERM` to each live CLI
+/// (`subprocess_cli.py:68-82`; TypeScript's exit handler). With
+/// [`ProcessScope::Tree`](crate::ProcessScope::Tree) the CLI leads its own
+/// process group, every signal goes to the group, and on Linux it gets the
+/// parent-death signal: no reference does either.
 #[cfg(unix)]
 mod imp {
     use std::ffi::CString;
@@ -32,6 +45,8 @@ mod imp {
     use std::mem::MaybeUninit;
 
     use tokio::process::{Child, Command};
+
+    use crate::types::ProcessScope;
 
     const FIRST_SIGNALABLE_GROUP: libc::pid_t = 2;
     const USER_LOOKUP_BUFFER_START: usize = 1024;
@@ -273,9 +288,9 @@ mod imp {
         async fn a_stopped_member_of_the_group_ends_on_terminate() {
             let mut command = Command::new("sh");
             command.arg("-c").arg("kill -STOP $$; sleep 30");
-            prepare(&mut command);
+            prepare(&mut command, ProcessScope::Tree);
             let mut child = command.spawn().unwrap();
-            let tree = ProcessTree::attach(&child);
+            let tree = ProcessTree::attach(&child, ProcessScope::Tree);
             let pid = child.id().unwrap();
             let stopped = || {
                 std::fs::read_to_string(format!("/proc/{pid}/stat"))
@@ -305,15 +320,33 @@ mod imp {
         async fn a_group_is_tracked_for_the_exit_hook_until_it_is_swept() {
             let mut command = Command::new("sleep");
             command.arg("30");
-            prepare(&mut command);
+            prepare(&mut command, ProcessScope::Tree);
             let mut child = command.spawn().unwrap();
-            let mut tree = ProcessTree::attach(&child);
-            let group = tree.group.unwrap();
+            let mut tree = ProcessTree::attach(&child, ProcessScope::Tree);
+            let group = tree.target.unwrap();
+            assert!(matches!(group, Target::Group(_)));
             assert!(exit_registry::tracked(group));
             tree.kill(&mut child);
             child.wait().await.unwrap();
             tree.sweep(std::time::Duration::from_millis(100));
             assert!(!exit_registry::tracked(group));
+        }
+
+        #[tokio::test]
+        async fn a_child_is_tracked_by_its_process_id_until_it_is_swept() {
+            let mut command = Command::new("sleep");
+            command.arg("30");
+            prepare(&mut command, ProcessScope::Child);
+            let mut child = command.spawn().unwrap();
+            let mut tree = ProcessTree::attach(&child, ProcessScope::Child);
+            let target = tree.target.unwrap();
+            let pid = libc::pid_t::try_from(child.id().unwrap()).unwrap();
+            assert_eq!(target, Target::Process(pid));
+            assert!(exit_registry::tracked(target));
+            tree.kill(&mut child);
+            child.wait().await.unwrap();
+            tree.sweep(std::time::Duration::from_millis(100));
+            assert!(!exit_registry::tracked(target));
         }
 
         #[test]
@@ -359,9 +392,18 @@ mod imp {
         }
     }
 
-    /// Makes the child the leader of a new process group and, on Linux, asks
-    /// the kernel to send it `SIGTERM` when the spawning thread dies.
-    pub(crate) fn prepare(command: &mut Command) {
+    /// Prepares the command for `scope`.
+    ///
+    /// With [`ProcessScope::Child`] nothing changes, as the Python SDK
+    /// (`subprocess_cli.py:828-836`, no new session or group) and the
+    /// TypeScript SDK (no `detached`) start the CLI: it stays in the
+    /// program's process group. With [`ProcessScope::Tree`] the child leads
+    /// a new process group and, on Linux, the kernel sends it `SIGTERM`
+    /// when the spawning thread dies.
+    pub(crate) fn prepare(command: &mut Command, scope: ProcessScope) {
+        if scope != ProcessScope::Tree {
+            return;
+        }
         command.process_group(0);
         #[cfg(target_os = "linux")]
         {
@@ -389,29 +431,74 @@ mod imp {
         Ok(())
     }
 
-    /// Process group led by the child.
+    /// What the crate signals: the CLI process alone, or the process group
+    /// it leads.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    pub(crate) enum Target {
+        /// The CLI process, by its process id.
+        Process(libc::pid_t),
+        /// The process group the CLI leads, by its group id.
+        Group(libc::pid_t),
+    }
+
+    impl Target {
+        /// Sends `signal`, `0` only checking that the target still exists.
+        /// False when nothing is left to signal.
+        ///
+        /// `SIGTERM` is followed by `SIGCONT`: a stopped process (a tool
+        /// that read the terminal from a background group got `SIGTTIN`)
+        /// keeps a `SIGTERM` pending until it runs again, so without it the
+        /// target would wait out the whole grace and end on `SIGKILL`.
+        fn signal(self, signal: libc::c_int) -> bool {
+            let target = match self {
+                Self::Process(process) => process,
+                Self::Group(group) => -group,
+            };
+            let sent = unsafe { libc::kill(target, signal) == 0 };
+            if sent && signal == libc::SIGTERM {
+                unsafe {
+                    libc::kill(target, libc::SIGCONT);
+                }
+            }
+            sent
+        }
+    }
+
+    /// The CLI process, or with [`ProcessScope::Tree`] the process group it
+    /// leads.
     ///
-    /// Dropping it before [`ProcessTree::sweep`] sends `SIGTERM` to the whole
-    /// group. That happens when the supervisor is torn down early, such as
+    /// Dropping it before [`ProcessTree::sweep`] sends `SIGTERM` to the
+    /// target. That happens when the supervisor is torn down early, such as
     /// when the program returns from `main` with a session still open: the
     /// CLI then writes the end of its transcript and exits, as on the
-    /// `SIGTERM` the Python SDK sends at interpreter exit, instead of being
-    /// killed in the middle of the write.
+    /// `SIGTERM` the Python SDK sends at interpreter exit
+    /// (`subprocess_cli.py:68-82`), instead of being killed in the middle
+    /// of the write.
+    ///
+    /// With [`ProcessScope::Child`] only the CLI is signaled, as both
+    /// references signal it (`subprocess_cli.py:984-1001`; TypeScript's
+    /// `kill("SIGTERM")` then `kill("SIGKILL")`), and the processes it
+    /// started are left to it. With [`ProcessScope::Tree`] the group is
+    /// signaled, and swept once the CLI exits.
     #[derive(Debug)]
     pub(crate) struct ProcessTree {
-        group: Option<libc::pid_t>,
+        target: Option<Target>,
     }
 
     impl ProcessTree {
-        pub(crate) fn attach(child: &Child) -> Self {
-            let group = child
+        pub(crate) fn attach(child: &Child, scope: ProcessScope) -> Self {
+            let target = child
                 .id()
                 .and_then(|id| libc::pid_t::try_from(id).ok())
-                .filter(|group| *group >= FIRST_SIGNALABLE_GROUP);
-            if let Some(group) = group {
-                exit_registry::track(group);
+                .filter(|id| *id >= FIRST_SIGNALABLE_GROUP)
+                .map(|id| match scope {
+                    ProcessScope::Tree => Target::Group(id),
+                    _ => Target::Process(id),
+                });
+            if let Some(target) = target {
+                exit_registry::track(target);
             }
-            Self { group }
+            Self { target }
         }
 
         pub(crate) fn terminate(&self, _child: &mut Child) {
@@ -419,39 +506,42 @@ mod imp {
         }
 
         pub(crate) fn kill(&self, child: &mut Child) {
-            self.signal(libc::SIGKILL);
+            if let Some(Target::Group(group)) = self.target {
+                Target::Group(group).signal(libc::SIGKILL);
+            }
             let _ = child.start_kill();
         }
 
-        /// Ends the processes left in the group once the child has exited:
+        /// Forgets the CLI once it has exited and, with
+        /// [`ProcessScope::Tree`], ends the processes left in its group:
         /// `SIGTERM` at once, then `SIGKILL` after `grace` to those still
         /// there, in a task of its own so that the exit of the child is
         /// reported without waiting. The group is polled every 50 ms and
         /// never signaled again once it is empty, so a group id the system
         /// reuses later is not touched.
         pub(crate) fn sweep(&mut self, grace: std::time::Duration) {
-            let Some(group) = self.group.take() else {
+            let Some(target) = self.target.take() else {
                 return;
             };
-            exit_registry::untrack(group);
-            if !signal_group(group, libc::SIGTERM) {
+            exit_registry::untrack(target);
+            if !matches!(target, Target::Group(_)) || !target.signal(libc::SIGTERM) {
                 return;
             }
             tokio::spawn(async move {
                 let deadline = tokio::time::Instant::now() + grace;
                 while tokio::time::Instant::now() < deadline {
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                    if !signal_group(group, 0) {
+                    if !target.signal(0) {
                         return;
                     }
                 }
-                signal_group(group, libc::SIGKILL);
+                target.signal(libc::SIGKILL);
             });
         }
 
         fn signal(&self, signal: libc::c_int) {
-            if let Some(group) = self.group {
-                signal_group(group, signal);
+            if let Some(target) = self.target {
+                target.signal(signal);
             }
         }
     }
@@ -459,84 +549,82 @@ mod imp {
     impl Drop for ProcessTree {
         fn drop(&mut self) {
             self.signal(libc::SIGTERM);
-            if let Some(group) = self.group {
-                exit_registry::untrack(group);
+            if let Some(target) = self.target {
+                exit_registry::untrack(target);
             }
         }
     }
 
-    /// The process groups still alive, which get `SIGTERM` when the
-    /// program exits through `exit` (returning from `main` or
-    /// `std::process::exit`), as the `atexit` hook of the Python SDK
-    /// signals its live children. Destructors do not run on that path, so
-    /// without it a CLI the program did not close would be orphaned, on
-    /// macOS above all, which has no parent-death signal. An abort or a
-    /// kill of the program runs no hook, as in Python.
+    /// The CLI processes, or process groups, still alive, which get
+    /// `SIGTERM` when the program exits through `exit` (returning from
+    /// `main` or `std::process::exit`), as the `atexit` hook of the Python
+    /// SDK signals its live children (`subprocess_cli.py:68-82`) and the
+    /// TypeScript SDK its own at process exit. Destructors do not run on
+    /// that path, so without it a CLI the program did not close would be
+    /// orphaned, on macOS above all, which has no parent-death signal. An
+    /// abort or a kill of the program runs no hook, as in both references.
     pub(crate) mod exit_registry {
         use std::collections::BTreeSet;
         use std::sync::{Mutex, Once, PoisonError, TryLockError};
 
-        static LIVE: Mutex<BTreeSet<libc::pid_t>> = Mutex::new(BTreeSet::new());
+        use super::Target;
+
+        static LIVE: Mutex<BTreeSet<Target>> = Mutex::new(BTreeSet::new());
         static HOOK: Once = Once::new();
 
-        /// Records a live group, installing the exit hook on first use.
-        pub(crate) fn track(group: libc::pid_t) {
+        /// Records a live target, installing the exit hook on first use.
+        pub(crate) fn track(target: Target) {
             HOOK.call_once(|| unsafe {
-                libc::atexit(end_live_groups);
+                libc::atexit(end_live_targets);
             });
             LIVE.lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .insert(group);
+                .insert(target);
         }
 
-        /// Forgets a group that has ended or been signaled.
-        pub(crate) fn untrack(group: libc::pid_t) {
+        /// Forgets a target that has ended or been signaled.
+        pub(crate) fn untrack(target: Target) {
             LIVE.lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .remove(&group);
+                .remove(&target);
         }
 
-        /// Whether a group is recorded.
+        /// Whether a target is recorded.
         #[cfg(test)]
-        pub(crate) fn tracked(group: libc::pid_t) -> bool {
+        pub(crate) fn tracked(target: Target) -> bool {
             LIVE.lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .contains(&group)
+                .contains(&target)
         }
 
         /// Runs at exit. It never blocks: when another thread holds the
-        /// registry while the program exits, the groups are left to the
-        /// parent-death signal where the system has one.
-        extern "C" fn end_live_groups() {
+        /// registry while the program exits, the targets are left to the
+        /// parent-death signal where the scope and the system give one.
+        extern "C" fn end_live_targets() {
             let live = match LIVE.try_lock() {
                 Ok(live) => live,
                 Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
                 Err(TryLockError::WouldBlock) => return,
             };
-            for group in live.iter() {
-                super::signal_group(*group, libc::SIGTERM);
+            for target in live.iter() {
+                target.signal(libc::SIGTERM);
             }
         }
-    }
-
-    /// Sends `signal` to the group, `0` only checking that it still has a
-    /// member. False when no process of the group is left.
-    ///
-    /// `SIGTERM` is followed by `SIGCONT`: a stopped member (a tool that
-    /// read the terminal from this background group got `SIGTTIN`) keeps a
-    /// `SIGTERM` pending until it runs again, so without it the group would
-    /// wait out the whole grace and end on `SIGKILL`.
-    fn signal_group(group: libc::pid_t, signal: libc::c_int) -> bool {
-        let sent = unsafe { libc::killpg(group, signal) == 0 };
-        if sent && signal == libc::SIGTERM {
-            unsafe {
-                libc::killpg(group, libc::SIGCONT);
-            }
-        }
-        sent
     }
 }
 
+/// The Windows calls.
+///
+/// With [`ProcessScope::Child`](crate::ProcessScope::Child), the default,
+/// the CLI starts with no creation flag, as the Python SDK starts it
+/// (`subprocess_cli.py:828-836`), so it shares the program's console and
+/// console process group; `close()` terminates the CLI alone
+/// (`subprocess_cli.py:984-1001`); and at program exit the CLI sees the end
+/// of its input, which the TypeScript SDK gives it (`e.stdin.end()` in its
+/// exit handler) and which Windows gives by closing the program's handles.
+/// With [`ProcessScope::Tree`](crate::ProcessScope::Tree) it starts with
+/// `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` in a kill-on-close Job
+/// Object: no reference does either.
 #[cfg(windows)]
 mod imp {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
@@ -547,14 +635,21 @@ mod imp {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
         SetInformationJobObject, TerminateJobObject,
     };
-    use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+
+    use crate::cli::Platform;
+    use crate::types::ProcessScope;
 
     const FORCED_EXIT_CODE: u32 = 1;
 
-    /// Starts the child without a console window and in its own console
-    /// process group.
-    pub(crate) fn prepare(command: &mut Command) {
-        command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+    /// Sets the creation flags of `scope`.
+    ///
+    /// With [`ProcessScope::Child`] there are none, as the Python SDK passes
+    /// none (`subprocess_cli.py:828-836`): the CLI shares the program's
+    /// console and console process group, so a Ctrl+C typed there reaches
+    /// it. With [`ProcessScope::Tree`] the CLI gets no console window and
+    /// leads its own console process group.
+    pub(crate) fn prepare(command: &mut Command, scope: ProcessScope) {
+        command.creation_flags(super::super::creation_flags(scope, Platform::Windows));
     }
 
     /// Running the child as another user is a Unix facility; Windows
@@ -566,18 +661,29 @@ mod imp {
         ))
     }
 
-    /// Job Object holding the child and its descendants.
+    /// The CLI process alone, or with [`ProcessScope::Tree`] a Job Object
+    /// holding the CLI and its descendants.
     ///
-    /// The job is created with kill-on-close, so closing its handle, which
-    /// happens when this value is dropped or when this process dies, ends
-    /// every process still in it.
+    /// With [`ProcessScope::Child`] only the CLI is terminated, as the
+    /// Python SDK terminates only its child (`subprocess_cli.py:984-1001`),
+    /// and nothing ends it when this process dies: Windows closes the pipe
+    /// to its input then, the end of input the TypeScript SDK gives its
+    /// child at exit (`e.stdin.end()`). The child is still killed on drop,
+    /// so a runtime dropped with a session open ends the CLI.
+    ///
+    /// With [`ProcessScope::Tree`] the job is created with kill-on-close, so
+    /// closing its handle, which happens when this value is dropped or when
+    /// this process dies, ends every process still in it.
     #[derive(Debug)]
     pub(crate) struct ProcessTree {
         job: Option<OwnedHandle>,
     }
 
     impl ProcessTree {
-        pub(crate) fn attach(child: &Child) -> Self {
+        pub(crate) fn attach(child: &Child, scope: ProcessScope) -> Self {
+            if scope != ProcessScope::Tree {
+                return Self { job: None };
+            }
             let job = child.raw_handle().and_then(|process| {
                 create_job(process)
                     .inspect_err(|error| {
@@ -597,9 +703,9 @@ mod imp {
             self.terminate(child);
         }
 
-        /// Ends the processes left in the job once the child has exited.
-        /// Windows has no signal a console-less process can handle, so
-        /// they are terminated at once, whatever `grace` is.
+        /// Ends the processes left in the job, if any, once the child has
+        /// exited. Windows has no signal a console-less process can handle,
+        /// so they are terminated at once, whatever `grace` is.
         pub(crate) fn sweep(&mut self, _grace: std::time::Duration) {
             self.terminate_job();
             self.job = None;

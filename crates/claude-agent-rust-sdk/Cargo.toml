@@ -23,6 +23,14 @@ include = [
 [features]
 default = ["jsonschema", "preserve-order"]
 jsonschema = ["dep:jsonschema"]
+install-cli = [
+    "dep:base64",
+    "dep:reqwest",
+    "dep:ring",
+    "dep:rustls",
+    "dep:rustls-platform-verifier",
+    "tokio/fs",
+]
 macros = ["dep:claude-agent-rust-sdk-macros"]
 otel = ["dep:opentelemetry"]
 preserve-order = ["serde_json/preserve_order"]
@@ -30,6 +38,7 @@ rmcp = ["dep:rmcp"]
 testing = []
 
 [dependencies]
+base64 = { workspace = true, optional = true }
 claude-agent-rust-sdk-macros = { path = "../claude-agent-rust-sdk-macros", version = "=0.3.1", optional = true }
 fancy-regex.workspace = true
 futures-core.workspace = true
@@ -37,7 +46,11 @@ futures-util.workspace = true
 indexmap.workspace = true
 jsonschema = { workspace = true, optional = true }
 opentelemetry = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+ring = { workspace = true, optional = true }
 rmcp = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+rustls-platform-verifier = { workspace = true, optional = true }
 schemars.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["unbounded_depth"] }

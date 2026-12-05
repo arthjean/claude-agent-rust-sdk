@@ -1933,16 +1933,22 @@ fn a_skip_without_a_comment_naming_a_gap_row_and_its_story_is_refused() {
         .map(|line| (*line).to_owned())
         .collect()
     };
+    let ledger = read("parity/behaviors.toml");
+    let (gap, story) = ledger
+        .lines()
+        .filter_map(|line| line.strip_prefix("[behaviors.")?.strip_suffix(']'))
+        .find_map(|id| gap_story(&ledger, id).map(|story| (id.to_owned(), story)))
+        .expect("the ledger has a gap row with a story");
     assert_eq!(
-        offline_skip_problems(&job("      # TR87 (gap, story US-112).")),
+        offline_skip_problems(&job(&format!("      # {gap} (gap, story {story})."))),
         Vec::<String>::new()
     );
     for comment in [
-        "      # A reason, and no row.",
-        "      # TR87, with no story.",
-        "      # TR1 (story US-110): TR1 is aligned.",
+        "      # A reason, and no row.".to_owned(),
+        format!("      # {gap}, with no story."),
+        "      # TR1 (story US-110): TR1 is aligned.".to_owned(),
     ] {
-        let problems = offline_skip_problems(&job(comment));
+        let problems = offline_skip_problems(&job(&comment));
         assert!(
             problems.len() == 1 && problems[0].contains("some_test"),
             "{comment}: {problems:?}"

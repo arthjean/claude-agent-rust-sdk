@@ -69,6 +69,15 @@
 //!   the `env` option are never overwritten. Callbacks,
 //!   hooks, and in-process MCP tools run in the OpenTelemetry context that
 //!   was current when the session connected.
+//! - `install-cli`: [`cli::install_cli`] and [`cli::CliInstaller`], which
+//!   download the CLI release the crate is tested against ([`CLI_VERSION`])
+//!   into `<reserved>/<CLI_VERSION>/`, the directory [`cli::find_cli`]
+//!   searches first, as the Python wheel bundles its CLI. The release
+//!   manifest's signature is checked against the key of the CLI's own
+//!   updater before the binary is downloaded, and the binary against the
+//!   manifest's SHA-256. HTTPS goes through `reqwest` and `rustls` on
+//!   `ring`, trusting the system's root certificates; nothing links
+//!   OpenSSL.
 //! - `testing`: the `testing` module, with a scriptable transport for tests.
 //!   It is outside the compatibility promise: its items may change in a
 //!   patch release.
@@ -107,17 +116,20 @@
 //! # Platform support
 //!
 //! Linux, macOS, and Windows are supported and tested on every change.
-//! tokio is the only async runtime supported. The CLI runs as the root of
-//! its own process tree, which the crate ends as a whole: through a process
-//! group on Unix and a Job Object on Windows. A server the agent starts in
-//! the background (`nohup server &`) is part of that tree and ends with the
-//! session, unless it leaves the group (`setsid` on Unix): on Unix it gets
-//! `SIGTERM` when the CLI exits, and `SIGKILL` 5 s later if it is still
-//! running; on Windows it is terminated at once. When the program
-//! returns from `main` or calls `std::process::exit` with a session still
-//! open, the process group of the CLI gets `SIGTERM` on Unix from an exit
-//! hook, as from the `atexit` hook of the Python SDK, so the CLI writes the
-//! end of its transcript before it exits.
+//! tokio is the only async runtime supported. By default the CLI is a
+//! plain child of the program, as under the Python and TypeScript SDKs
+//! ([`ProcessScope::Child`]): it stays in the program's process group (on
+//! Windows, its console), so a terminal Ctrl+C reaches it, and only the CLI
+//! itself is signaled. A server the agent starts in the background is left
+//! to the CLI. When the program returns from `main` or calls
+//! `std::process::exit` with a session still open, the CLI gets `SIGTERM`
+//! on Unix from an exit hook, as from the `atexit` hook of the Python SDK,
+//! so it writes the end of its transcript before it exits; on Windows it
+//! sees the end of its input. A session, transport or runtime the program
+//! drops without closing still ends the CLI process, which neither
+//! reference does. [`ProcessScope::Tree`] makes the CLI the root of a
+//! process tree the crate ends as a whole, through a process group on Unix
+//! and a Job Object on Windows.
 //!
 //! The tasks a session spawns run in the `tracing` span that is current
 //! when the session connects, so what a permission callback, a hook, an
@@ -127,7 +139,8 @@
 //! # Claude Code CLI
 //!
 //! The crate does not bundle the CLI: it runs the `claude` executable
-//! already installed on the machine (see [`cli::find_cli`]), with the
+//! already installed on the machine (see [`cli::find_cli`]), or the
+//! release the `install-cli` feature installs, with the
 //! credentials of the person running the program. It is tested against CLI
 //! 2.1.335 ([`CLI_VERSION`]) and warns, as the Python SDK does, only when
 //! the CLI is too old for `verbatim_prompts`, or too old to report its

@@ -54,18 +54,20 @@ type SharedClose = Shared<BoxFuture<'static, ()>>;
 ///
 /// # Process lifecycle
 ///
-/// The CLI is started from an argument vector, never through a shell. It
-/// runs in its own process group (Unix) or in a Job Object without a
-/// console window (Windows), so that it and its descendants end with the
-/// session. As a consequence the CLI does not receive the terminal's
-/// Ctrl+C: this transport owns its lifecycle.
+/// The CLI is started from an argument vector, never through a shell. By
+/// default it is a plain child of the program, in its process group and
+/// console, so it receives the terminal's Ctrl+C; with
+/// [`ProcessScope::Tree`](crate::ProcessScope::Tree) it runs in its own
+/// process group (Unix) or in a Job Object without a console window
+/// (Windows), so that it and its descendants end with the session.
 ///
 /// [`close`](Self::close) closes the standard input, waits up to 5 s for
 /// the CLI to exit, then terminates it and waits up to 5 s, then kills it.
 /// The shutdown runs on a detached task: it finishes even when the future
 /// returned by `close` is dropped. Dropping the transport without calling
-/// `close` starts the same shutdown in the background. On Linux the CLI
-/// also receives `SIGTERM` if this process dies; on Windows the Job Object
+/// `close` starts the same shutdown in the background. With
+/// [`ProcessScope::Tree`](crate::ProcessScope::Tree), on Linux the CLI also
+/// receives `SIGTERM` if this process dies, and on Windows the Job Object
 /// ends it.
 ///
 /// # Message framing
@@ -237,7 +239,7 @@ impl SubprocessTransport {
         let (cli_path, command) =
             crate::blocking::run(move || prepare_command(&options, &trace_context)).await??;
 
-        let spawned = process::spawn(command)
+        let spawned = process::spawn(command, self.options.process_scope)
             .await
             .map_err(|error| self.spawn_error(&cli_path, error))?;
         let process::Spawned { streams, handle } = spawned;

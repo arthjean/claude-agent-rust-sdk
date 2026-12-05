@@ -6,9 +6,9 @@ use indexmap::IndexMap;
 use serde_json::Value;
 
 use super::config::{
-    AgentDefinition, EffortLevel, McpServerConfig, McpServers, McpServersDelivery, SandboxSettings,
-    SdkBeta, SdkPluginConfig, SettingSource, Skills, StderrCallback, SystemPrompt, TaskBudget,
-    ThinkingConfig, Tools,
+    AgentDefinition, EffortLevel, McpServerConfig, McpServers, McpServersDelivery, ProcessScope,
+    SandboxSettings, SdkBeta, SdkPluginConfig, SettingSource, Skills, StderrCallback, SystemPrompt,
+    TaskBudget, ThinkingConfig, Tools,
 };
 use super::hook::{HookEvent, HookMatcher};
 use super::permission::{CanUseTool, PermissionMode};
@@ -39,6 +39,10 @@ pub struct ClaudeAgentOptions {
     /// initialize request by default, which needs Claude Code 2.1.326 or
     /// newer, or on the command line.
     pub mcp_servers_delivery: McpServersDelivery,
+    /// Which processes the crate supervises: the CLI alone by default, as
+    /// the Python and TypeScript SDKs do, or its whole process tree; see
+    /// [`ProcessScope`].
+    pub process_scope: ProcessScope,
     /// Uses only the MCP servers given in `mcp_servers`, ignoring every
     /// other MCP configuration the CLI would load.
     pub strict_mcp_config: bool,
@@ -213,6 +217,7 @@ impl std::fmt::Debug for ClaudeAgentOptions {
             system_prompt,
             mcp_servers,
             mcp_servers_delivery,
+            process_scope,
             strict_mcp_config,
             permission_mode,
             continue_conversation,
@@ -265,6 +270,7 @@ impl std::fmt::Debug for ClaudeAgentOptions {
             .field("system_prompt", system_prompt)
             .field("mcp_servers", mcp_servers)
             .field("mcp_servers_delivery", mcp_servers_delivery)
+            .field("process_scope", process_scope)
             .field("strict_mcp_config", strict_mcp_config)
             .field("permission_mode", permission_mode)
             .field("continue_conversation", continue_conversation)
@@ -325,6 +331,7 @@ impl Default for ClaudeAgentOptions {
             system_prompt: None,
             mcp_servers: McpServers::default(),
             mcp_servers_delivery: McpServersDelivery::default(),
+            process_scope: ProcessScope::default(),
             strict_mcp_config: false,
             permission_mode: None,
             continue_conversation: false,
@@ -568,6 +575,8 @@ impl ClaudeAgentOptionsBuilder {
         flag mcp_servers: McpServers;
         /// Sets how the servers of an [`McpServers::Map`] reach the CLI.
         flag mcp_servers_delivery: McpServersDelivery;
+        /// Sets which processes the crate supervises; see [`ProcessScope`].
+        flag process_scope: ProcessScope;
         /// Uses only the MCP servers given in the options.
         flag strict_mcp_config: bool;
         /// Sets the permission mode.

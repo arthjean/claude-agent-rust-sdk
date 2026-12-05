@@ -1,2 +1,6 @@
 # Shell scripts keep LF line endings on every platform: bash fails on CRLF.
 *.sh text eol=lf
+# Signed release files are checked byte for byte: no line-ending conversion.
+crates/claude-agent-rust-sdk/src/cli/fixtures/** -text
+crates/claude-agent-rust-sdk/src/cli/*.der -text
+crates/claude-agent-rust-sdk/tests/fixtures/install-cli/** -text
