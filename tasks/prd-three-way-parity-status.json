@@ -41,7 +41,7 @@
     {
       "id": "EP-025",
       "title": "Process lifecycle and the pinned CLI",
-      "status": "BLOCKED",
+      "status": "IN_REVIEW",
       "priority": "P1",
       "stories_total": 5,
       "stories_done": 0
@@ -397,7 +397,7 @@
       "id": "US-112",
       "title": "Share the console and end stdin at exit by default on Windows",
       "epic": "EP-025",
-      "status": "BLOCKED",
+      "status": "IN_REVIEW",
       "priority": "P1",
       "blocked_by": [
         "US-092",
@@ -411,7 +411,7 @@
       "id": "US-113",
       "title": "Skip quoted PATH entries on Windows",
       "epic": "EP-025",
-      "status": "BLOCKED",
+      "status": "IN_REVIEW",
       "priority": "P1",
       "blocked_by": [
         "US-092"
