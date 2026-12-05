@@ -351,6 +351,9 @@ mod tests {
         not_found_message(locator.find());
     }
 
+    /// The Unix split is the host's `std::env::split_paths`, so it splits
+    /// on `:` only on a Unix host.
+    #[cfg(unix)]
     #[test]
     fn unix_path_entries_are_split_on_colons() {
         let value = std::ffi::OsString::from("/usr/bin::\"/opt/q\":rel");
