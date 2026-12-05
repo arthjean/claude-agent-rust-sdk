@@ -686,6 +686,11 @@ async fn download(
 /// Writes `claude.version` beside the binary, as the Python SDK's bundling
 /// step writes it (`scripts/download_cli.py`), through a temporary file
 /// so a reader never sees it half written.
+///
+/// On Windows, replacing a file that another install is replacing at the
+/// same moment fails with "Access is denied"; the move then counts as done
+/// when the file in place already names [`CLI_VERSION`], as the binary's
+/// move counts as done when the binary in place matches its digest.
 async fn write_version_file(directory: &Path) -> Result<()> {
     let directory = directory.to_path_buf();
     crate::blocking::run(move || {
@@ -695,10 +700,18 @@ async fn write_version_file(directory: &Path) -> Result<()> {
             .prefix(".claude-version-")
             .tempfile_in(&directory)?;
         temporary.write_all(format!("{CLI_VERSION}\n").as_bytes())?;
-        temporary
-            .persist(directory.join(VERSION_FILE))
-            .map(drop)
-            .map_err(|error| error.error)
+        let target = directory.join(VERSION_FILE);
+        match temporary.persist(&target) {
+            Ok(_) => Ok(()),
+            Err(error)
+                if std::fs::read_to_string(&target)
+                    .is_ok_and(|text| text.trim() == CLI_VERSION) =>
+            {
+                drop(error);
+                Ok(())
+            }
+            Err(error) => Err(error.error),
+        }
     })
     .await?
     .map_err(|error| Error::io("Cannot write the Claude Code version file", error))

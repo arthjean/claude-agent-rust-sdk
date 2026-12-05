@@ -30,6 +30,42 @@ fn remove(name: &str) {
     unsafe { std::env::remove_var(name) }
 }
 
+/// Puts back, when dropped, the variables a test changed, so the next test
+/// of this file finds the process environment it started with: a `PATH`
+/// left empty stops cargo from finding `rustc` when a later test builds
+/// the fake CLI.
+struct RestoredEnvironment(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+impl RestoredEnvironment {
+    fn saving(names: &[&'static str]) -> Self {
+        Self(
+            names
+                .iter()
+                .map(|name| (*name, std::env::var_os(name)))
+                .collect(),
+        )
+    }
+}
+
+impl Drop for RestoredEnvironment {
+    fn drop(&mut self) {
+        for (name, value) in &self.0 {
+            match value {
+                Some(value) => set(name, value),
+                None => remove(name),
+            }
+        }
+    }
+}
+
+const DISCOVERY_VARIABLES: [&str; 5] = [
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "LOCALAPPDATA",
+    "XDG_DATA_HOME",
+];
+
 fn install(directory: &Path) -> std::path::PathBuf {
     std::fs::create_dir_all(directory).unwrap();
     let installed = directory.join(CLI_NAME);
@@ -235,6 +271,7 @@ fn a_quoted_path_entry_is_skipped_on_windows() {
     let _serial = PROCESS_STATE
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
+    let _restored = RestoredEnvironment::saving(&DISCOVERY_VARIABLES);
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -265,6 +302,7 @@ fn with_the_installer_the_not_found_error_names_it_and_connect_installs_nothing(
     let _serial = PROCESS_STATE
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
+    let _restored = RestoredEnvironment::saving(&DISCOVERY_VARIABLES);
     if !cfg!(windows) && Path::new("/usr/local/bin/claude").is_file() {
         return;
     }
