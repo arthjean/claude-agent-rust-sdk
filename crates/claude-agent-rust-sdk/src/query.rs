@@ -108,18 +108,28 @@ struct Request {
     transport: Option<SharedTransport>,
 }
 
+/// Opens the session and writes the prompt: right after the initialize
+/// request, or once its answer has come when the session holds the prompt
+/// (see [`ControlSession::wait_for_first_prompt`]). A failed handshake wins
+/// over the prompt's own outcome.
 async fn start(session: ControlSession, prompt: Prompt) -> Result<()> {
-    session.open().await?;
-    match prompt {
-        Prompt::Text(text) => {
-            session
-                .write_user_message(one_shot_text_message(&text, ONE_SHOT_SESSION_ID))
-                .await?;
-            session.end_input_after_run();
+    session.begin_handshake();
+    let write_prompt = async {
+        match prompt {
+            Prompt::Text(text) => {
+                session.wait_for_first_prompt().await?;
+                session
+                    .write_user_message(one_shot_text_message(&text, ONE_SHOT_SESSION_ID))
+                    .await?;
+                session.end_input_after_run();
+            }
+            Prompt::Stream(input) => session.stream_input(input),
         }
-        Prompt::Stream(input) => session.stream_input(input),
-    }
-    Ok(())
+        Ok(())
+    };
+    let (opened, written) = tokio::join!(session.open(), write_prompt);
+    opened?;
+    written
 }
 
 impl QueryStream {

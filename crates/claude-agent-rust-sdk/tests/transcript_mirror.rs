@@ -596,3 +596,57 @@ async fn a_mirrored_entry_that_is_not_an_object_is_left_out_and_the_others_are_s
         .collect();
     assert_eq!(logged.len(), 2, "{logged:?}");
 }
+
+/// The items of a query whose CLI answers the prompt with `frame`, then
+/// an assistant message and a result.
+async fn items_after_mirror_frame(
+    options: ClaudeAgentOptions,
+    frame: Value,
+) -> Vec<Result<Message, claude_agent_rust_sdk::Error>> {
+    let transport = cli_answering(move |sent| {
+        if sent["type"] == "user" {
+            vec![frame.clone(), assistant("hi"), result("hi")]
+        } else {
+            Vec::new()
+        }
+    });
+    query_with_transport("hello", options, transport)
+        .collect()
+        .await
+}
+
+#[tokio::test]
+async fn a_mirror_frame_without_file_path_or_entries_ends_the_stream_with_a_parse_error_when_a_store_is_set()
+ {
+    for missing in ["filePath", "entries"] {
+        let mut frame = mirror_frame("s5", &["u1"]);
+        frame
+            .as_object_mut()
+            .unwrap()
+            .retain(|key, _| key != missing);
+        let items =
+            items_after_mirror_frame(options(InMemorySessionStore::new()), frame.clone()).await;
+        assert_eq!(items.len(), 1, "{missing}: {items:?}");
+        let error = items[0].as_ref().unwrap_err();
+        assert_eq!(
+            error.kind(),
+            claude_agent_rust_sdk::ErrorKind::MessageParse,
+            "{missing}"
+        );
+        assert_eq!(error.data(), Some(&frame), "{missing}");
+        assert!(error.to_string().contains(missing), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn a_mirror_frame_without_file_path_is_ignored_without_a_store() {
+    let mut frame = mirror_frame("s6", &["u1"]);
+    frame
+        .as_object_mut()
+        .unwrap()
+        .retain(|key, _| key != "filePath");
+    let items = items_after_mirror_frame(ClaudeAgentOptions::default(), frame).await;
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert!(matches!(items[0], Ok(Message::Assistant(_))));
+    assert!(matches!(items[1], Ok(Message::Result(_))));
+}

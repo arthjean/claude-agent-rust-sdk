@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use claude_agent_rust_sdk::ErrorKind;
+use claude_agent_rust_sdk::indexmap::IndexMap;
 use claude_agent_rust_sdk::{
     AgentDefinition, AsyncHookOutput, ClaudeAgentOptions, ClaudeSdkClient, Error, HookCallback,
     HookEvent, HookFailureMode, HookInput, HookMatcher, HookOutput, HookPermissionDecision,
@@ -433,18 +434,11 @@ async fn a_control_response_whose_response_is_not_an_object_is_ignored_and_the_s
     let (warnings, _guard) = Warnings::install();
     let transport = cli();
     let client = connected(&transport, default_options()).await;
-    transport.push_frame(json!({"type": "control_request", "request": {"subtype": "interrupt"}}));
     transport.push_frame(json!({"type": "control_response", "response": "not an object"}));
     transport.push_frame(json!({"type": "control_response"}));
     settle().await;
     client.interrupt().await.unwrap();
     let logged = warnings.all();
-    assert!(
-        logged
-            .iter()
-            .any(|line| line.contains("control request without a request id")),
-        "{logged:?}"
-    );
     assert_eq!(
         logged
             .iter()
@@ -453,6 +447,36 @@ async fn a_control_response_whose_response_is_not_an_object_is_ignored_and_the_s
         2,
         "{logged:?}"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn server_info_returns_an_initialize_answer_that_is_not_an_object_as_sent() {
+    let transport = cli_answering(|frame| {
+        if is_control_request(frame, "initialize") {
+            vec![success(frame, json!("ok"))]
+        } else {
+            Vec::new()
+        }
+    });
+    let client = connected(&transport, default_options()).await;
+    assert_eq!(client.server_info().unwrap(), Some(json!("ok")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_control_request_without_request_id_is_answered_with_an_error_that_has_no_id() {
+    let transport = cli();
+    let client = connected(&transport, default_options()).await;
+    let before = responses(&transport).len();
+    transport.push_frame(json!({"type": "control_request", "request": {"subtype": "interrupt"}}));
+    settle().await;
+
+    let answers = responses(&transport);
+    assert_eq!(answers.len(), before + 1, "{answers:?}");
+    let answer = answers.last().unwrap().as_object().unwrap();
+    assert_eq!(answer["subtype"], "error");
+    assert!(!answer.contains_key("request_id"), "{answer:?}");
+
+    client.interrupt().await.unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -624,33 +648,39 @@ async fn interrupt_is_answered_while_unread_messages_wait_for_the_application() 
 }
 
 #[tokio::test(start_paused = true)]
-async fn past_sixteen_mebibytes_of_unread_messages_the_reader_waits_for_the_application() {
+async fn a_permission_request_is_answered_behind_thirty_two_mebibytes_of_unread_messages() {
+    let options = ClaudeAgentOptions::builder()
+        .can_use_tool(async |_tool_name: String, _input: Value, _context| {
+            Ok(PermissionResult::allow())
+        })
+        .build()
+        .unwrap();
     let transport = cli();
-    let client = connected(&transport, options_with_hook()).await;
-    for index in 0..100 {
-        transport.push_frame(json!({"type": "system", "subtype": "status", "index": index}));
-    }
+    let client = connected(&transport, options).await;
     let large = "x".repeat(1024 * 1024);
-    for index in 0..17 {
+    for index in 0..32 {
         transport.push_frame(json!({"type": "system", "subtype": "large", "index": index,
                                     "text": large}));
     }
-    transport.push_frame(hook_request("hook-1", "hook_0"));
+    transport.push_frame(json!({
+        "type": "control_request",
+        "request_id": "perm-1",
+        "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {}},
+    }));
     settle().await;
 
-    assert_eq!(transport.pending_frames(), 2);
-    assert!(response_to(&transport, "hook-1").is_none());
-
-    let mut messages = client.receive_messages();
-    for _ in 0..117 {
-        messages.next().await.unwrap().unwrap();
-    }
-    settle().await;
     assert_eq!(transport.pending_frames(), 0);
     assert_eq!(
-        response_to(&transport, "hook-1").unwrap()["subtype"],
+        response_to(&transport, "perm-1").unwrap()["subtype"],
         "success"
     );
+    let mut messages = client.receive_messages();
+    for index in 0..32 {
+        let Message::System(message) = messages.next().await.unwrap().unwrap() else {
+            panic!("expected a system message");
+        };
+        assert_eq!(message.data()["index"], index);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -905,6 +935,122 @@ async fn hook_callback_receives_the_typed_input_and_answers_with_wire_names() {
         response_to(&transport, "hook-2").unwrap()["response"],
         json!({"async": true, "asyncTimeout": 5000})
     );
+}
+
+/// The raw text of the answer to `request_id`, as written to the CLI.
+fn raw_answer(
+    transport: &claude_agent_rust_sdk::testing::MockTransport,
+    request_id: &str,
+) -> String {
+    let needle = format!("\"request_id\":\"{request_id}\"");
+    transport
+        .written()
+        .into_iter()
+        .find(|line| line.contains("\"control_response\"") && line.contains(&needle))
+        .expect("no answer was written")
+}
+
+/// The offsets of `keys` in `text`, in the order given.
+fn key_offsets(text: &str, keys: &[&str]) -> Vec<usize> {
+    keys.iter()
+        .map(|key| text.find(&format!("\"{key}\":")).expect(key))
+        .collect()
+}
+
+/// The answer the CLI receives to a hook callback that returns `output`.
+async fn answer_to_raw_hook(output: Vec<(&'static str, Value)>) -> (String, Value) {
+    let output: IndexMap<String, Value> = output
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect();
+    let raw = HookCallback::new(move |_input, _tool_use_id, _context| {
+        let output = output.clone();
+        async move { Ok(HookOutput::Raw(output)) }
+    });
+    let options = ClaudeAgentOptions::builder()
+        .hook("PreToolUse", HookMatcher::new().hook(raw))
+        .build()
+        .unwrap();
+    let transport = cli();
+    let _client = connected(&transport, options).await;
+    transport.push_frame(hook_request("hook-1", "hook_0"));
+    settle().await;
+    (
+        raw_answer(&transport, "hook-1"),
+        response_to(&transport, "hook-1").unwrap(),
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_raw_hook_output_reaches_the_cli_with_its_keys_in_the_order_written() {
+    let (text, answer) = answer_to_raw_hook(vec![
+        ("decision", json!("block")),
+        ("reason", json!("Writes are off")),
+        ("systemMessage", json!("Blocked a write")),
+        (
+            "hookSpecificOutput",
+            json!({"hookEventName": "PreToolUse", "permissionDecision": "deny"}),
+        ),
+    ])
+    .await;
+    let offsets = key_offsets(
+        &text,
+        &["decision", "reason", "systemMessage", "hookSpecificOutput"],
+    );
+    assert!(offsets.is_sorted(), "{text}");
+    assert_eq!(answer["subtype"], "success");
+    assert_eq!(answer["response"]["reason"], "Writes are off");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_raw_hook_output_sends_continue_and_stop_reason_under_those_names_in_order() {
+    let (text, answer) = answer_to_raw_hook(vec![
+        ("stopReason", json!("Policy forbids writes")),
+        ("continue", json!(false)),
+    ])
+    .await;
+    let offsets = key_offsets(&text, &["stopReason", "continue"]);
+    assert!(offsets.is_sorted(), "{text}");
+    assert_eq!(
+        answer["response"],
+        json!({"stopReason": "Policy forbids writes", "continue": false})
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_raw_hook_output_whose_hook_specific_output_is_a_string_is_sent_as_given() {
+    let (_, answer) =
+        answer_to_raw_hook(vec![("hookSpecificOutput", json!("not an object"))]).await;
+    assert_eq!(
+        answer["response"],
+        json!({"hookSpecificOutput": "not an object"})
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_typed_sync_hook_output_is_written_in_declaration_order() {
+    let typed = HookCallback::new(async |_input, _tool_use_id, _context| {
+        Ok(SyncHookOutput::default()
+            .system_message("Blocked a write")
+            .reason("Writes are off")
+            .stop_reason("Policy forbids writes")
+            .continue_(false)
+            .into())
+    });
+    let options = ClaudeAgentOptions::builder()
+        .hook("PreToolUse", HookMatcher::new().hook(typed))
+        .build()
+        .unwrap();
+    let transport = cli();
+    let _client = connected(&transport, options).await;
+    transport.push_frame(hook_request("hook-1", "hook_0"));
+    settle().await;
+    let text = raw_answer(&transport, "hook-1");
+    let offsets = key_offsets(
+        &text,
+        &["continue", "stopReason", "systemMessage", "reason"],
+    );
+    assert!(offsets.is_sorted(), "{text}");
 }
 
 #[tokio::test(start_paused = true)]

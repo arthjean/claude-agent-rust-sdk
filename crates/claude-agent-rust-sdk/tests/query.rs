@@ -624,6 +624,103 @@ async fn keep_alive_lines_are_dropped_and_leave_the_error_result_in_place() {
     assert_eq!(last.kind(), ErrorKind::Process);
 }
 
+/// The kind of the last item of a query whose CLI writes `frames` and then
+/// exits with code 1.
+async fn last_kind_after(frames: Vec<Value>) -> (ErrorKind, Error) {
+    let mut items = run_ending_with(frames, exit(1)).await;
+    let last = items.pop().unwrap().unwrap_err();
+    (last.kind(), last)
+}
+
+fn system(subtype: &str) -> Value {
+    json!({"type": "system", "subtype": subtype, "session_id": "test", "uuid": "u-1"})
+}
+
+fn model_less_turn(result: &str) -> Value {
+    json!({
+        "type": "result",
+        "subtype": "success",
+        "duration_ms": 1,
+        "duration_api_ms": 0,
+        "is_error": false,
+        "num_turns": 0,
+        "result": result,
+        "session_id": "test",
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_error_result_survives_a_session_writes_lost_frame_before_a_failing_exit() {
+    let failed = error_result(json!({"result": "API quota exhausted"}));
+    let (kind, error) = last_kind_after(vec![failed, system("session_writes_lost")]).await;
+    assert_eq!(kind, ErrorKind::ResultError);
+    assert_eq!(
+        error.result().and_then(|result| result.result()),
+        Some("API quota exhausted")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_error_result_survives_the_frames_typescript_hands_over_before_its_bookkeeping() {
+    let failed = error_result(json!({"result": "API quota exhausted"}));
+    let mut ui_frame = system("ui_panel");
+    ui_frame["op"] = json!("open");
+    let kept = [
+        system("plugin_install"),
+        ui_frame,
+        system("post_turn_summary"),
+        system("task_summary"),
+        system("session_metadata"),
+        json!({"type": "active_goal", "goal": "ship"}),
+        json!({"type": "autocompact_state", "enabled": true}),
+    ];
+    for frame in kept {
+        let (kind, _) = last_kind_after(vec![failed.clone(), frame.clone()]).await;
+        assert_eq!(kind, ErrorKind::ResultError, "{frame}");
+    }
+
+    let (kind, _) = last_kind_after(vec![failed, system("ui_panel")]).await;
+    assert_eq!(kind, ErrorKind::Process, "a ui_ frame without op");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_model_less_turn_keeps_the_error_result_before_it_for_a_failing_exit() {
+    let failed = error_result(json!({"result": "E"}));
+    let (kind, error) = last_kind_after(vec![failed.clone(), model_less_turn("")]).await;
+    assert_eq!(kind, ErrorKind::ResultError);
+    assert_eq!(error.result().and_then(|result| result.result()), Some("E"));
+
+    let (kind, error) =
+        last_kind_after(vec![failed.clone(), model_less_turn(""), system("status")]).await;
+    assert_eq!(
+        kind,
+        ErrorKind::ResultError,
+        "a system frame keeps the mark"
+    );
+    assert_eq!(error.result().and_then(|result| result.result()), Some("E"));
+
+    let assistant = json!({
+        "type": "assistant",
+        "message": {"role": "assistant", "model": "m", "content": []},
+        "parent_tool_use_id": null,
+        "session_id": "test",
+    });
+    let cleared = [
+        vec![failed.clone(), model_less_turn(""), system("init")],
+        vec![failed.clone(), model_less_turn(""), assistant],
+        vec![
+            failed.clone(),
+            model_less_turn(""),
+            system("compact_boundary"),
+        ],
+        vec![failed, model_less_turn("done")],
+    ];
+    for frames in cleared {
+        let (kind, _) = last_kind_after(frames.clone()).await;
+        assert_eq!(kind, ErrorKind::Process, "{frames:?}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn pending_control_requests_fail_with_the_result_error() {
     let failed = error_result(json!({
@@ -805,5 +902,9 @@ async fn query_fails_after_the_default_initialize_timeout_when_the_cli_never_ans
     assert_eq!(error.control_subtype(), Some("initialize"));
     assert!(stream.next().await.is_none());
     assert!(transport.is_closed());
-    assert!(written(&transport, "user").is_empty());
+    assert_eq!(
+        written(&transport, "user").len(),
+        1,
+        "with nothing to hold it, the prompt follows the initialize request"
+    );
 }

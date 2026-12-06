@@ -12,9 +12,6 @@
 //! - the counterpart of `async with` is [`ClaudeSdkClient::scoped`]; a
 //!   client dropped without `disconnect` closes its session on a detached
 //!   task (`[behavior.client-drop-closes-detached]`);
-//! - a `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT` that is not an integer keeps the
-//!   60 s initialize timeout with a warning, where upstream's `connect`
-//!   fails (`[behavior.malformed-stream-close-timeout]`);
 //! - the answers of `context_usage` and `mcp_status` are typed, a missing
 //!   field reading as its empty value
 //!   (`[behavior.typed-responses-fill-missing-fields]`);
@@ -69,9 +66,9 @@ const NOT_CONNECTED: &str = "Not connected. Call connect() first.";
 /// Messages wait in a queue until they are read. While they wait, the
 /// control methods, hooks, and permission callbacks keep working, so an
 /// [`interrupt`](Self::interrupt) can be sent from the loop that reads the
-/// messages. Past 16 MiB of unread messages the session stops reading the
-/// CLI output until the application reads again, and control traffic
-/// waits with it.
+/// messages. The session never stops reading the CLI output, as the
+/// TypeScript SDK reads it, so unread messages take memory until they are
+/// read.
 ///
 /// Dropping a connected client ends the CLI process through the bounded
 /// shutdown of the transport, on a detached task. Call
@@ -107,11 +104,12 @@ pub struct ClaudeSdkClient {
     transport: Option<SharedTransport>,
     lifecycle: tokio::sync::Mutex<()>,
     connection: Arc<Mutex<Option<Arc<Connection>>>>,
-    /// The session a [`connect`](Self::connect) is opening, published
+    /// The connection a [`connect`](Self::connect) is opening, published
     /// before the handshake as upstream publishes its query, so a
     /// concurrent [`disconnect`](Self::disconnect) can close it instead of
-    /// waiting for the handshake to time out.
-    connecting: Mutex<Option<ControlSession>>,
+    /// waiting for the handshake to time out, and control calls and
+    /// message streams can use it while the handshake runs.
+    connecting: Arc<Mutex<Option<Arc<Connection>>>>,
 }
 
 struct Connection {
@@ -131,11 +129,30 @@ impl Drop for Connection {
 /// Empties the slot of the session being opened when `open` ends, the
 /// future cancelled included, so a later `server_info` or `disconnect`
 /// does not see a connect that no longer runs.
-struct ClearConnectingOnDrop<'a>(&'a ClaudeSdkClient);
+///
+/// A connect cancelled before it ends closes its session on a detached
+/// task: a message stream or a control call started during the handshake
+/// holds the connection, so dropping the last handle of `open` would
+/// otherwise leave the CLI running for as long as that stream lives. A
+/// connect that succeeds fills the connected slot before this guard drops,
+/// so a concurrent control call or message stream always finds one slot
+/// filled.
+struct ClearConnectingOnDrop<'a> {
+    client: &'a ClaudeSdkClient,
+    finished: bool,
+}
 
 impl Drop for ClearConnectingOnDrop<'_> {
     fn drop(&mut self) {
-        self.0.connecting_slot().take();
+        let connecting = self.client.connecting_slot().take();
+        if self.finished {
+            return;
+        }
+        if let Some(connection) = connecting
+            && let Some(runtime) = &connection.runtime
+        {
+            connection.session.clone().close_detached(runtime);
+        }
     }
 }
 
@@ -163,7 +180,7 @@ impl ClaudeSdkClient {
             transport: None,
             lifecycle: tokio::sync::Mutex::new(()),
             connection: Arc::new(Mutex::new(None)),
-            connecting: Mutex::new(None),
+            connecting: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -189,7 +206,10 @@ impl ClaudeSdkClient {
     }
 
     /// Starts the session: connects the transport and performs the
-    /// initialize handshake, which registers the hooks.
+    /// initialize handshake, which registers the hooks. While it waits for
+    /// the initialize answer, the control methods and
+    /// [`receive_messages`](Self::receive_messages) already work on the
+    /// session being opened, as upstream's do.
     ///
     /// On a client that is already connected, the previous session is
     /// closed first.
@@ -197,7 +217,10 @@ impl ClaudeSdkClient {
     /// # Errors
     ///
     /// Returns the errors of the transport, [`ErrorKind::Config`](crate::ErrorKind::Config) for options
-    /// the CLI cannot honor, [`ErrorKind::ControlTimeout`](crate::ErrorKind::ControlTimeout) when the CLI does not
+    /// the CLI cannot honor (among them `can_use_tool` together with
+    /// `permission_prompt_tool_name`, raised after the session store's
+    /// `load` of a resume, and a `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT` in the
+    /// environment that is not an integer), [`ErrorKind::ControlTimeout`](crate::ErrorKind::ControlTimeout) when the CLI does not
     /// answer the handshake, and [`ErrorKind::Unsupported`](crate::ErrorKind::Unsupported) when a hook
     /// matcher asks to block on failure and the CLI cannot honor it. With a
     /// session store and a resume, [`ErrorKind::SessionStore`](crate::ErrorKind::SessionStore) when a
@@ -211,7 +234,10 @@ impl ClaudeSdkClient {
     /// Starts the session like [`connect`](Self::connect), then sends a
     /// first prompt.
     ///
-    /// A text prompt is written at once and the standard input stays open.
+    /// A text prompt is written right after the initialize request, or
+    /// once its answer has come when the session registers hooks or a
+    /// permission callback or sends MCP servers in the request, and the
+    /// standard input stays open.
     /// An input stream is written in the background, and the standard
     /// input closes once the run of its last message has ended.
     ///
@@ -236,13 +262,17 @@ impl ClaudeSdkClient {
             runtime: Handle::try_current().ok(),
         });
         let session = &connection.session;
-        *self.connecting_slot() = Some(session.clone());
-        let connecting = ClearConnectingOnDrop(self);
-        let opened = async {
-            session.open().await?;
+        session.begin_handshake();
+        *self.connecting_slot() = Some(Arc::clone(&connection));
+        let mut connecting = ClearConnectingOnDrop {
+            client: self,
+            finished: false,
+        };
+        let write_prompt = async {
             match prompt {
                 None => {}
                 Some(Prompt::Text(text)) => {
+                    session.wait_for_first_prompt().await?;
                     session
                         .write_user_message(text_message(&text, DEFAULT_SESSION_ID))
                         .await?;
@@ -251,17 +281,20 @@ impl ClaudeSdkClient {
             }
             Ok(())
         };
-        let opened = opened.await;
-        drop(connecting);
+        let (opened, written) = tokio::join!(session.open(), write_prompt);
+        let opened = opened.and(written);
+        connecting.finished = true;
         if let Err(error) = opened {
+            drop(connecting);
             connection.close().await;
             return Err(error);
         }
         *self.slot() = Some(connection);
+        drop(connecting);
         Ok(())
     }
 
-    fn connecting_slot(&self) -> std::sync::MutexGuard<'_, Option<ControlSession>> {
+    fn connecting_slot(&self) -> std::sync::MutexGuard<'_, Option<Arc<Connection>>> {
         self.connecting
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -279,6 +312,16 @@ impl ClaudeSdkClient {
 
     fn connection(&self) -> Result<Arc<Connection>> {
         self.slot().clone().ok_or_else(not_connected)
+    }
+
+    /// The connected session, or the one a `connect` is opening, as
+    /// upstream's control calls need only the query object that `connect`
+    /// sets before its handshake.
+    fn connected_or_connecting(&self) -> Result<Arc<Connection>> {
+        if let Some(connection) = self.slot().clone() {
+            return Ok(connection);
+        }
+        self.connecting_slot().clone().ok_or_else(not_connected)
     }
 
     /// Sends a prompt in the session `default`.
@@ -336,7 +379,9 @@ impl ClaudeSdkClient {
     /// stream, as upstream's iterator raises; a new call resumes with the
     /// next message. Polled before [`connect`](Self::connect), the stream
     /// yields one [`ErrorKind::NotConnected`](crate::ErrorKind::NotConnected); created before and polled
-    /// after, it reads the session.
+    /// after, it reads the session. Polled while `connect` waits for the
+    /// initialize answer, it reads the session being opened, and ends if
+    /// that `connect` fails.
     pub fn receive_messages(&self) -> Messages<'_> {
         self.messages(false)
     }
@@ -361,14 +406,25 @@ impl ClaudeSdkClient {
             Done,
         }
         let slot = Arc::clone(&self.connection);
+        let connecting = Arc::clone(&self.connecting);
         Messages::new(stream::unfold(Step::Start, move |step| {
             let slot = Arc::clone(&slot);
+            let connecting = Arc::clone(&connecting);
             async move {
                 let connection = match step {
                     Step::Done => return None,
                     Step::Reading(connection) => connection,
                     Step::Start => {
-                        let current = slot.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                        let current = slot
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .clone()
+                            .or_else(|| {
+                                connecting
+                                    .lock()
+                                    .unwrap_or_else(PoisonError::into_inner)
+                                    .clone()
+                            });
                         match current {
                             Some(connection) => connection,
                             None => return Some((Err(not_connected()), Step::Done)),
@@ -390,7 +446,7 @@ impl ClaudeSdkClient {
     }
 
     async fn control(&self, request: Value) -> Result<Value> {
-        self.connection()?
+        self.connected_or_connecting()?
             .session
             .send_control_request(request, CONTROL_REQUEST_TIMEOUT)
             .await
@@ -530,7 +586,7 @@ impl ClaudeSdkClient {
     #[doc(alias = "get_server_info")]
     pub fn server_info(&self) -> Result<Option<Value>> {
         if let Some(connecting) = self.connecting_slot().as_ref() {
-            return Ok(connecting.server_info());
+            return Ok(connecting.session.server_info());
         }
         Ok(self.connection()?.session.server_info())
     }
@@ -608,8 +664,8 @@ impl ClaudeSdkClient {
     /// Returns the error of the transport when closing it fails.
     pub async fn disconnect(&self) -> Result<()> {
         let connecting = self.connecting_slot().take();
-        if let Some(session) = connecting {
-            session.close().await?;
+        if let Some(connection) = connecting {
+            connection.session.close().await?;
         }
         let _lifecycle = self.lifecycle.lock().await;
         match self.take_connection() {

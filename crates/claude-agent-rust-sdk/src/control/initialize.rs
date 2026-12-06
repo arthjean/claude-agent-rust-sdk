@@ -36,6 +36,11 @@ pub(crate) struct SessionConfig {
     pub(crate) mcp: McpBridges,
     /// Names of the MCP servers the initialize request carries.
     pub(crate) initialize_mcp_servers: Vec<String>,
+    /// Whether the first prompt, and the control calls the TypeScript SDK
+    /// holds with it, wait for the initialize answer: when the request
+    /// registers hooks or a permission callback (rule R0(d)), or carries
+    /// MCP servers, as the TypeScript SDK holds them.
+    pub(crate) holds_prompt: bool,
     pub(crate) mirror: Option<Arc<dyn TranscriptMirror>>,
 }
 
@@ -47,14 +52,17 @@ impl SessionConfig {
             .hooks
             .as_ref()
             .is_some_and(|hooks| !hooks.is_empty());
-        let initialize_mcp_servers = options
+        let initialize_mcp_servers: Vec<String> = options
             .mcp_servers
             .split(options.mcp_delivery(launch))
             .initialize
             .keys()
             .map(|name| (*name).to_owned())
             .collect();
+        let holds_prompt =
+            has_hooks || options.can_use_tool.is_some() || !initialize_mcp_servers.is_empty();
         Ok(Self {
+            holds_prompt,
             can_use_tool: options.can_use_tool.clone(),
             initialize_request: initialize_request(options, launch, hooks.config),
             initialize_mcp_servers,
@@ -62,7 +70,7 @@ impl SessionConfig {
             blocks_on_failure: hooks.blocks_on_failure,
             initialize_timeout: initialize_timeout(
                 std::env::var(STREAM_CLOSE_TIMEOUT_VARIABLE).ok().as_deref(),
-            ),
+            )?,
             verbatim_prompts: options.verbatim_prompts,
             run_end_ceiling_ms: run_end_ceiling_ms(&options.env),
             bidirectional: has_hooks
@@ -96,22 +104,22 @@ impl SessionConfig {
 /// start.
 ///
 /// The value is read as Python's `int()` reads it, so `120_000` is two
-/// minutes. Where `int()` raises, upstream fails the connect; this gives
-/// 60 s and logs a warning.
-pub(crate) fn initialize_timeout(raw: Option<&str>) -> Duration {
+/// minutes, and a value `int()` refuses fails the connect with
+/// [`ErrorKind::Config`](crate::ErrorKind::Config) naming the variable and
+/// its value, as upstream's `int()` raises there.
+pub(crate) fn initialize_timeout(raw: Option<&str>) -> Result<Duration, Error> {
     let Some(raw) = raw else {
-        return MINIMUM_INITIALIZE_TIMEOUT;
+        return Ok(MINIMUM_INITIALIZE_TIMEOUT);
     };
     let Some(milliseconds) = parse_python_int(raw) else {
-        tracing::warn!(
-            "Ignoring {STREAM_CLOSE_TIMEOUT_VARIABLE}={raw:?}, which is not an integer; \
-             the initialize timeout stays at 60 s"
-        );
-        return MINIMUM_INITIALIZE_TIMEOUT;
+        return Err(Error::config(format!(
+            "{STREAM_CLOSE_TIMEOUT_VARIABLE}={raw:?} is not an integer: set it to a number of \
+             milliseconds, or unset it"
+        )));
     };
-    u64::try_from(milliseconds)
+    Ok(u64::try_from(milliseconds)
         .map_or(Duration::ZERO, Duration::from_millis)
-        .max(MINIMUM_INITIALIZE_TIMEOUT)
+        .max(MINIMUM_INITIALIZE_TIMEOUT))
 }
 
 fn has_sdk_mcp_server(servers: &McpServers) -> bool {
@@ -244,7 +252,7 @@ mod tests {
 
     #[test]
     fn initialize_timeout_is_the_larger_of_sixty_seconds_and_the_variable() {
-        let cases: [(Option<&str>, u64); 8] = [
+        let cases: [(Option<&str>, u64); 7] = [
             (None, 60_000),
             (Some("120000"), 120_000),
             (Some(" 90000 "), 90_000),
@@ -252,11 +260,10 @@ mod tests {
             (Some("5000"), 60_000),
             (Some("0"), 60_000),
             (Some("-90000"), 60_000),
-            (Some("soon"), 60_000),
         ];
         for (raw, expected) in cases {
             assert_eq!(
-                initialize_timeout(raw),
+                initialize_timeout(raw).unwrap(),
                 Duration::from_millis(expected),
                 "raw {raw:?}"
             );
@@ -264,30 +271,29 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_close_timeout_that_is_not_an_integer_is_ignored_with_a_warning() {
-        let (warnings, _guard) = crate::test_capture::Warnings::install();
-        assert_eq!(initialize_timeout(Some("soon")), Duration::from_secs(60));
-        let logged = warnings.all();
-        assert!(
-            logged
-                .iter()
-                .any(|line| line.contains("CLAUDE_CODE_STREAM_CLOSE_TIMEOUT=\"soon\"")),
-            "{logged:?}"
-        );
+    fn a_stream_close_timeout_that_is_not_an_integer_is_a_config_error_naming_it() {
+        for raw in ["soon", "abc", "1__000000", "90000_", ""] {
+            let error = initialize_timeout(Some(raw)).unwrap_err();
+            assert_eq!(error.kind(), crate::ErrorKind::Config, "{raw:?}");
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("CLAUDE_CODE_STREAM_CLOSE_TIMEOUT={raw:?}")),
+                "{error}"
+            );
+        }
     }
 
     #[test]
     fn the_stream_close_timeout_is_read_with_the_grammar_of_python_int() {
-        let cases: [(&str, u64); 5] = [
+        let cases: [(&str, u64); 3] = [
             ("120_000", 120_000),
             ("+90000", 90_000),
             ("\t75000\n", 75_000),
-            ("1__000000", 60_000),
-            ("90000_", 60_000),
         ];
         for (raw, expected) in cases {
             assert_eq!(
-                initialize_timeout(Some(raw)),
+                initialize_timeout(Some(raw)).unwrap(),
                 Duration::from_millis(expected),
                 "raw {raw:?}"
             );

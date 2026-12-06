@@ -431,15 +431,30 @@ impl ClaudeAgentOptions {
     }
 
     /// Returns the options a session starts from, after the checks of
-    /// [`ClaudeAgentOptionsBuilder::build`], applied again at connect as
-    /// upstream's `_apply_can_use_tool` does, so options changed after they
-    /// were built are still consistent. The `stdio` permission prompt tool
-    /// that `can_use_tool` needs is added by the command line, not written
-    /// into the options.
+    /// [`ClaudeAgentOptionsBuilder::build`], applied again at connect, so
+    /// options changed after they were built are still consistent. The
+    /// `stdio` permission prompt tool that `can_use_tool` needs is added by
+    /// the command line, not written into the options.
     pub(crate) fn for_session(&self) -> Result<Self, Error> {
         validate_session_store(self)?;
-        check_can_use_tool(self)?;
         Ok(self.clone())
+    }
+
+    /// Refuses a `can_use_tool` callback next to a
+    /// `permission_prompt_tool_name`, as upstream's `_configure_can_use_tool`
+    /// does at connect, once the session store has been read for a resume.
+    pub(crate) fn check_can_use_tool(&self) -> Result<(), Error> {
+        let prompt_tool_is_set = self
+            .permission_prompt_tool_name
+            .as_deref()
+            .is_some_and(|name| !name.is_empty());
+        if self.can_use_tool.is_some() && prompt_tool_is_set {
+            return Err(Error::config(
+                "can_use_tool callback cannot be used with permission_prompt_tool_name. Please \
+                 use one or the other.",
+            ));
+        }
+        Ok(())
     }
 
     /// The delivery the servers of a map take. An `sdk-url` entry of
@@ -539,20 +554,6 @@ fn validate_session_store(options: &ClaudeAgentOptions) -> Result<(), Error> {
         return Err(Error::config(
             "session_store cannot be combined with enable_file_checkpointing (checkpoints are \
              local-disk only and would diverge from the mirrored transcript)",
-        ));
-    }
-    Ok(())
-}
-
-fn check_can_use_tool(options: &ClaudeAgentOptions) -> Result<(), Error> {
-    let prompt_tool_is_set = options
-        .permission_prompt_tool_name
-        .as_deref()
-        .is_some_and(|name| !name.is_empty());
-    if options.can_use_tool.is_some() && prompt_tool_is_set {
-        return Err(Error::config(
-            "can_use_tool callback cannot be used with permission_prompt_tool_name. Please use \
-             one or the other.",
         ));
     }
     Ok(())
@@ -826,15 +827,15 @@ impl ClaudeAgentOptionsBuilder {
     ///
     /// # Errors
     ///
-    /// Returns [`ErrorKind::Config`](crate::ErrorKind::Config) when `can_use_tool` is combined with
-    /// `permission_prompt_tool_name`, or when `session_store` is combined
-    /// with `enable_file_checkpointing`. A store used with
+    /// Returns [`ErrorKind::Config`](crate::ErrorKind::Config) when
+    /// `session_store` is combined with `enable_file_checkpointing`.
+    /// `can_use_tool` combined with `permission_prompt_tool_name` builds,
+    /// as upstream accepts it in the options: the connect refuses it. A store used with
     /// `continue_conversation` and no `resume` must implement
     /// `list_sessions`; that is checked at connect, where the store can be
     /// called, as upstream checks it.
     pub fn build(self) -> Result<ClaudeAgentOptions, Error> {
         validate_session_store(&self.options)?;
-        check_can_use_tool(&self.options)?;
         Ok(self.options)
     }
 }
@@ -853,7 +854,7 @@ mod tests {
     /// `stdio` included, and sets `stdio` only on the copy it connects
     /// with; here the command line adds it.
     #[test]
-    fn building_leaves_the_prompt_tool_as_written_and_any_prompt_tool_next_to_the_callback_is_refused()
+    fn building_leaves_the_prompt_tool_as_written_and_any_prompt_tool_next_to_the_callback_is_refused_at_connect()
      {
         let built = ClaudeAgentOptions::builder()
             .can_use_tool(allow_everything())
@@ -864,26 +865,18 @@ mod tests {
             built.for_session().unwrap().permission_prompt_tool_name,
             None
         );
-        assert!(built.clone().into_builder().build().is_ok());
+        assert!(built.check_can_use_tool().is_ok());
 
         for name in ["stdio", "mcp__approver__ask"] {
-            let direct = ClaudeAgentOptions {
-                can_use_tool: Some(allow_everything()),
-                permission_prompt_tool_name: Some(name.to_owned()),
-                ..ClaudeAgentOptions::default()
-            };
-            assert_eq!(
-                direct.for_session().as_ref().err().map(Error::kind),
-                Some(ErrorKind::Config),
-                "{name}"
-            );
-            let refused = ClaudeAgentOptions::builder()
+            let built = ClaudeAgentOptions::builder()
                 .can_use_tool(allow_everything())
                 .permission_prompt_tool_name(name)
-                .build();
+                .build()
+                .unwrap();
             assert_eq!(
-                refused.as_ref().err().map(Error::kind),
-                Some(ErrorKind::Config)
+                built.check_can_use_tool().as_ref().err().map(Error::kind),
+                Some(ErrorKind::Config),
+                "{name}"
             );
         }
     }

@@ -16,7 +16,8 @@
 //!   cancel the request.
 //! - `hooks`: `{"PreToolUse": [{"matcher": "Bash", "timeout": 5,
 //!   "hooks": [output, ...]}]}`, where each output is the hook output in
-//!   its wire form (`continue`, `hookSpecificOutput`, `async`, ...).
+//!   its wire form (`continue`, `hookSpecificOutput`, `async`, ...),
+//!   answered as `HookOutput::Raw` with its keys in the order written.
 //! - `mcp_servers` entries with `"type": "sdk"`: `{"type": "sdk",
 //!   "version": "1.0.0", "tools": [{"name", "description", "input_schema",
 //!   "annotations", "result": {"content": [...], "is_error": false}}]}`,
@@ -46,14 +47,13 @@
 use std::path::PathBuf;
 
 use claude_agent_rust_sdk::{
-    AgentDefinition, AgentEffort, AgentMcpServer, AgentMemory, AsyncHookOutput, CanUseTool,
-    ClaudeAgentOptions, ClaudeAgentOptionsBuilder, EffortLevel, HookCallback, HookMatcher,
-    HookOutput, McpRemoteServerConfig, McpServerConfig, McpServers, McpServersDelivery,
-    McpStdioServerConfig, PermissionMode, PermissionResult, PermissionUpdate, SandboxSettings,
-    SdkBeta, SdkMcpTool, SdkPluginConfig, SettingSource, Skills, StderrCallback, SyncHookOutput,
-    SystemPrompt, SystemPromptCustom, SystemPromptFile, SystemPromptPreset, TaskBudget,
-    ThinkingConfig, ToolAnnotations, ToolContent, ToolResult, Tools, ToolsPreset,
-    create_sdk_mcp_server,
+    AgentDefinition, AgentEffort, AgentMcpServer, AgentMemory, CanUseTool, ClaudeAgentOptions,
+    ClaudeAgentOptionsBuilder, EffortLevel, HookCallback, HookMatcher, HookOutput,
+    McpRemoteServerConfig, McpServerConfig, McpServers, McpServersDelivery, McpStdioServerConfig,
+    PermissionMode, PermissionResult, PermissionUpdate, SandboxSettings, SdkBeta, SdkMcpTool,
+    SdkPluginConfig, SettingSource, Skills, StderrCallback, SystemPrompt, SystemPromptCustom,
+    SystemPromptFile, SystemPromptPreset, TaskBudget, ThinkingConfig, ToolAnnotations, ToolContent,
+    ToolResult, Tools, ToolsPreset, create_sdk_mcp_server,
 };
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -666,16 +666,23 @@ fn hook_matcher(field: &Field<'_>, name: &str, matcher: &Value) -> Result<HookMa
     Ok(built)
 }
 
+/// The canned output of a case as [`HookOutput::Raw`], so its keys reach the
+/// CLI in the order the case writes them, as the Python driver sends the
+/// dictionary it read.
 fn hook_output(field: &Field<'_>, output: &Value) -> Result<HookOutput, Failure> {
     let canned = Field {
         name: field.name,
         value: output,
     };
-    if output.get("async").is_some() {
-        Ok(HookOutput::Async(canned.decode::<AsyncHookOutput>()?))
-    } else {
-        Ok(HookOutput::Sync(canned.decode::<SyncHookOutput>()?))
-    }
+    let Some(object) = output.as_object() else {
+        return Err(canned.malformed());
+    };
+    Ok(HookOutput::Raw(
+        object
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    ))
 }
 
 #[cfg(test)]

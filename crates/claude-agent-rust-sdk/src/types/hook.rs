@@ -6,6 +6,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
@@ -1235,7 +1236,9 @@ wire_enum! {
 /// Synchronous hook output, with control and decision fields.
 ///
 /// The default value serializes to `{}`, which is what a callback with no
-/// opinion returns.
+/// opinion returns. Its fields reach the CLI in the order they are declared
+/// here; a callback that needs the keys in its own order, as a Python or
+/// TypeScript callback sends its dictionary, returns [`HookOutput::Raw`].
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SyncHookOutput {
@@ -1357,6 +1360,15 @@ pub enum HookOutput {
     Sync(SyncHookOutput),
     /// The hook defers its execution.
     Async(AsyncHookOutput),
+    /// The hook answered with a JSON object of its own, sent to the CLI as
+    /// written, in the order of its keys, with or without the
+    /// `preserve-order` feature, as the Python and TypeScript SDKs send the
+    /// object a callback returns.
+    ///
+    /// The keys are the wire names (`continue`, `async`, `stopReason`,
+    /// `hookSpecificOutput`, ...), and nothing is checked: the CLI's own
+    /// validation decides what a value means.
+    Raw(IndexMap<String, Value>),
 }
 
 impl HookOutput {
@@ -1367,6 +1379,10 @@ impl HookOutput {
     /// cannot fail; the handler of hook callbacks goes through
     /// a fallible conversion all the same and answers an
     /// error, never an empty output that would let the call through.
+    ///
+    /// Without the `preserve-order` feature, the keys of a
+    /// [`Raw`](Self::Raw) output come out sorted in the returned value; the
+    /// session still sends them to the CLI in their own order.
     #[must_use]
     pub fn to_wire(&self) -> Value {
         self.try_to_wire()
@@ -1377,6 +1393,7 @@ impl HookOutput {
         match self {
             Self::Sync(output) => serde_json::to_value(output),
             Self::Async(output) => serde_json::to_value(output),
+            Self::Raw(output) => serde_json::to_value(output),
         }
     }
 }
@@ -1404,6 +1421,7 @@ impl Serialize for HookOutput {
         match self {
             Self::Sync(output) => output.serialize(serializer),
             Self::Async(output) => output.serialize(serializer),
+            Self::Raw(output) => output.serialize(serializer),
         }
     }
 }

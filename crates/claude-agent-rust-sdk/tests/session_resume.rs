@@ -855,6 +855,7 @@ struct ProbeStore {
     list_subkeys: Option<Fault>,
     listed: Option<Vec<SessionStoreListEntry>>,
     reads: Arc<AtomicUsize>,
+    loaded: Arc<Mutex<Vec<String>>>,
     directories: Arc<Mutex<Vec<PathBuf>>>,
     entered: Arc<tokio::sync::Notify>,
 }
@@ -869,6 +870,7 @@ impl ProbeStore {
             list_subkeys: None,
             listed: None,
             reads: Arc::default(),
+            loaded: Arc::default(),
             directories: Arc::default(),
             entered: Arc::default(),
         }
@@ -886,6 +888,11 @@ impl ProbeStore {
 
     fn reads(&self) -> usize {
         self.reads.load(Ordering::SeqCst)
+    }
+
+    /// The session ids `load` was called for, in order.
+    fn loaded(&self) -> Vec<String> {
+        self.loaded.lock().unwrap().clone()
     }
 
     fn directories(&self) -> Vec<PathBuf> {
@@ -913,6 +920,7 @@ impl SessionStore for ProbeStore {
         &self,
         key: &SessionKey,
     ) -> Result<Option<Vec<SessionStoreEntry>>, SessionStoreError> {
+        self.loaded.lock().unwrap().push(key.session_id.clone());
         self.enter(self.load);
         apply(self.load).await?;
         self.inner.load(key).await
@@ -2044,4 +2052,65 @@ async fn after_a_resume_the_mirror_maps_files_of_the_materialized_config_dir_to_
     assert_eq!(mirrored.len(), 1, "{mirrored:?}");
     assert_eq!(mirrored[0]["uuid"], "u2");
     assert!(setup.resume_dirs().is_empty());
+}
+
+fn allow_everything() -> claude_agent_rust_sdk::CanUseTool {
+    claude_agent_rust_sdk::CanUseTool::new(async |_tool_name, _input, _context| {
+        Ok(claude_agent_rust_sdk::PermissionResult::allow())
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_permission_callback_next_to_a_prompt_tool_fails_the_connect_after_the_store_is_loaded() {
+    let _serial = SERIAL.lock().await;
+    let setup = Setup::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let store = ProbeStore::holding(&setup, &id).await;
+    let options = setup
+        .options(store.clone())
+        .cli_path(missing_cli(&setup))
+        .can_use_tool(allow_everything())
+        .permission_prompt_tool_name("mcp__approver__ask")
+        .resume(id.as_str())
+        .build()
+        .unwrap();
+    let client = ClaudeSdkClient::new(options);
+    let error = client.connect().await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Config, "{error:?}");
+    let text = error.to_string();
+    assert!(
+        text.contains("can_use_tool") && text.contains("permission_prompt_tool_name"),
+        "{text}"
+    );
+    assert_eq!(store.loaded(), vec![id.clone()]);
+
+    let created = store.directories();
+    assert_eq!(created.len(), 1, "the session was materialized first");
+    assert!(!created[0].exists());
+    assert!(setup.resume_dirs().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_permission_callback_next_to_a_prompt_tool_fails_the_connect_without_a_store_before_any_cli_starts()
+ {
+    let _serial = SERIAL.lock().await;
+    let setup = Setup::new();
+    let options = setup
+        .without_store()
+        .cli_path(missing_cli(&setup))
+        .can_use_tool(allow_everything())
+        .permission_prompt_tool_name("mcp__approver__ask")
+        .build()
+        .unwrap();
+    let client = ClaudeSdkClient::new(options);
+    let error = client.connect().await.unwrap_err();
+    assert_eq!(
+        error.kind(),
+        ErrorKind::Config,
+        "a CLI start would fail with CliNotFound: {error:?}"
+    );
+    assert!(
+        error.to_string().contains("permission_prompt_tool_name"),
+        "{error}"
+    );
 }

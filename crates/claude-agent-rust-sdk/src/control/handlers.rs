@@ -2,8 +2,9 @@
 //! callbacks, and messages for the in-process MCP servers.
 //!
 //! The handlers differ from upstream in one deliberate way: every request
-//! that carries an id and is not cancelled is answered, a malformed one
-//! with an error that names what is missing
+//! that is not cancelled is answered, one without a request id with an
+//! error that carries no id, as the TypeScript SDK answers it, and a
+//! malformed one with an error that names what is missing
 //! (`Missing required field in can_use_tool request: 'input'`), where
 //! upstream answers the bare `KeyError` text or, for a request without
 //! `request` or `subtype`, nothing at all
@@ -15,13 +16,14 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
 use futures_util::FutureExt;
+use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use super::Shared;
 use crate::message_parser::{Keys, Reads, extra_keys};
 use crate::types::{
-    HookContext, HookInput, PermissionResult, PermissionUpdate, ToolPermissionContext,
+    HookContext, HookInput, HookOutput, PermissionResult, PermissionUpdate, ToolPermissionContext,
 };
 
 const MISSING_PERMISSION_CALLBACK: &str = "canUseTool callback is not provided";
@@ -42,7 +44,7 @@ const MISSING_PERMISSION_CALLBACK: &str = "canUseTool callback is not provided";
 /// dictionary do.
 pub(super) fn spawn(shared: &Arc<Shared>, frame: Value) {
     let Some(id) = frame.get("request_id").cloned() else {
-        tracing::warn!("Ignoring a control request without a request id");
+        answer_without_id(shared);
         return;
     };
     let request_id = id.to_string();
@@ -80,11 +82,18 @@ pub(super) fn spawn(shared: &Arc<Shared>, frame: Value) {
             return;
         };
         let response = match outcome {
-            Ok(Ok(response)) => json!({
-                "subtype": "success",
-                "request_id": id,
-                "response": response,
-            }),
+            Ok(Ok(response)) => {
+                let frame = SuccessFrame {
+                    kind: "control_response",
+                    response: Success {
+                        subtype: "success",
+                        request_id: &id,
+                        response,
+                    },
+                };
+                write_answer(&shared, &request_id, &frame).await;
+                return;
+            }
             Ok(Err(error)) => json!({
                 "subtype": "error",
                 "request_id": id,
@@ -97,11 +106,81 @@ pub(super) fn spawn(shared: &Arc<Shared>, frame: Value) {
             }),
         };
         let frame = json!({"type": "control_response", "response": response});
-        if let Err(error) = shared.write_frame(&frame).await {
-            tracing::debug!("Could not answer control request {request_id}: {error}");
-        }
+        write_answer(&shared, &request_id, &frame).await;
     });
     let mut state = tracker.state();
+    if state.closed {
+        task.abort();
+    } else {
+        state.tasks.retain(|task| !task.is_finished());
+        state.tasks.push(task.abort_handle());
+    }
+}
+
+/// The payload of a success answer: a JSON value, or a hook output,
+/// serialized straight into the frame so its key order (the order of a
+/// [`HookOutput::Raw`], the declaration order of a typed output) survives
+/// without the `preserve-order` feature.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Answer {
+    Value(Value),
+    Hook(Box<HookOutput>),
+}
+
+/// A success `control_response` frame, serialized straight to its text.
+#[derive(Serialize)]
+struct SuccessFrame<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    response: Success<'a>,
+}
+
+#[derive(Serialize)]
+struct Success<'a> {
+    subtype: &'static str,
+    request_id: &'a Value,
+    response: Answer,
+}
+
+/// Writes the answer to a control request.
+async fn write_answer(shared: &Shared, request_id: &str, frame: &impl Serialize) {
+    let written = match serde_json::to_string(frame) {
+        Ok(text) => shared.write_text(text).await,
+        Err(error) => {
+            tracing::error!("Cannot serialize the answer to control request {request_id}: {error}");
+            return;
+        }
+    };
+    if let Err(error) = written {
+        tracing::debug!("Could not answer control request {request_id}: {error}");
+    }
+}
+
+/// The error text a control request without a request id is answered with.
+const MISSING_REQUEST_ID: &str = "Control request has no request_id";
+
+/// Answers a control request that has no request id with an error that
+/// carries none, as the TypeScript SDK 0.3.335 answers it under an
+/// undefined id, so the CLI is told the request was not served. The
+/// request runs no handler: without an id it can be neither cancelled nor
+/// matched.
+fn answer_without_id(shared: &Arc<Shared>) {
+    tracing::warn!("Answering a control request without a request id with an error");
+    if shared.state().closed {
+        return;
+    }
+    let writer = Arc::clone(shared);
+    let task = crate::caller_context::spawn(async move {
+        let frame = json!({
+            "type": "control_response",
+            "response": {"subtype": "error", "error": MISSING_REQUEST_ID},
+        });
+        if let Err(error) = writer.write_frame(&frame).await {
+            tracing::debug!("Could not answer a control request without a request id: {error}");
+        }
+    });
+    let mut state = shared.state();
     if state.closed {
         task.abort();
     } else {
@@ -127,11 +206,11 @@ pub(super) fn cancel(shared: &Shared, frame: &Value) {
     }
 }
 
-async fn answer(shared: &Shared, request: &Value) -> Result<Value, String> {
+async fn answer(shared: &Shared, request: &Value) -> Result<Answer, String> {
     match request.get("subtype").and_then(Value::as_str) {
-        Some("can_use_tool") => can_use_tool(shared, request).await,
+        Some("can_use_tool") => can_use_tool(shared, request).await.map(Answer::Value),
         Some("hook_callback") => hook_callback(shared, request).await,
-        Some("mcp_message") => mcp_message(shared, request).await,
+        Some("mcp_message") => mcp_message(shared, request).await.map(Answer::Value),
         Some(subtype) => Err(format!("Unsupported control request subtype: {subtype}")),
         None => Err(format!(
             "Unsupported control request subtype: {}",
@@ -274,7 +353,7 @@ fn permission_updates_to_wire(updates: &[PermissionUpdate]) -> Option<Vec<Value>
     Some(wire)
 }
 
-async fn hook_callback(shared: &Shared, request: &Value) -> Result<Value, String> {
+async fn hook_callback(shared: &Shared, request: &Value) -> Result<Answer, String> {
     let raw_id = required(request, "hook_callback", "callback_id")?;
     let callback = raw_id
         .as_str()
@@ -296,7 +375,8 @@ async fn hook_callback(shared: &Shared, request: &Value) -> Result<Value, String
         .map_err(|error| error.to_string())?;
     output
         .try_to_wire()
-        .map_err(|error| format!("Cannot serialize the hook output: {error}"))
+        .map_err(|error| format!("Cannot serialize the hook output: {error}"))?;
+    Ok(Answer::Hook(Box::new(output)))
 }
 
 async fn mcp_message(shared: &Shared, request: &Value) -> Result<Value, String> {

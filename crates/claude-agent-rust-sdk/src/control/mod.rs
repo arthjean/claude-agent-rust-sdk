@@ -21,13 +21,10 @@
 //! while it goes on reading and routing control traffic, and are handed
 //! over as the application frees room.
 //!
-//! Memory stays bounded: once the held frames reach 16 MiB, counted as
-//! their JSON text, the reader stops reading the CLI output until the
-//! application catches up. The CLI then blocks on its full output pipe,
-//! which is the back-pressure upstream applies at once, after 100 frames.
-//! Control traffic stalls again only past that budget, the point at which
-//! an application that never reads cannot be served without unbounded
-//! memory.
+//! The reader never stops reading the CLI output, as the TypeScript SDK
+//! 0.3.335 reads into an unbounded queue: the held frames grow as long as
+//! the application does not read, and control traffic never stalls behind
+//! them.
 //!
 //! The flush of the transcript mirror that a `result` frame waits for runs
 //! the same way: the reader goes on routing control traffic during the
@@ -38,21 +35,29 @@
 //! The session differs from the upstream Python SDK in deliberate ways,
 //! each recorded in `parity/differences.toml`:
 //!
-//! - control responses and requests are routed while up to 16 MiB of
-//!   frames wait for the application, where upstream stops reading the
-//!   output after 100 unread frames, so that an `interrupt` or a hook does
-//!   not time out behind messages the application has not read yet;
+//! - control responses and requests are routed however many frames wait
+//!   for the application, as the TypeScript SDK routes them, where
+//!   upstream stops reading the output after 100 unread frames, so that an
+//!   `interrupt` or a hook does not time out behind messages the
+//!   application has not read yet
+//!   (`[behavior.control-routed-past-unread-messages]`);
 //! - when the output of the CLI ends cleanly or the session closes, pending
 //!   control requests fail at once instead of waiting for their timeout
 //!   (an output that ends with an error fails them at once on both sides);
 //! - the timeout of a control request covers its write too
 //!   (`[behavior.control-timeout-covers-write]`);
-//! - a control request without a request id, a control response whose
-//!   `response` is not an object, and a malformed transcript mirror frame
-//!   are ignored instead of stopping the reader;
-//! - a `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT` that Python's `int()` rejects
-//!   leaves the initialize timeout at 60 s, with a warning, where upstream
-//!   fails the connect;
+//! - a control response whose `response` is not an object, or that has no
+//!   request id, and a transcript mirror frame whose `filePath` or
+//!   `entries` holds another JSON type are ignored instead of stopping the
+//!   reader (`[behavior.malformed-control-frames]`,
+//!   `[behavior.malformed-mirror-frames]`); a mirror frame that lacks one of
+//!   the two keys ends the session as upstream's `KeyError` does, with
+//!   [`ErrorKind::MessageParse`](crate::ErrorKind::MessageParse);
+//!   a control request without a request id is answered with an error that
+//!   carries no request id, as the TypeScript SDK answers one, where
+//!   upstream stops the reader, and the answer of a control request whose
+//!   payload is not an object is returned as sent, as the TypeScript SDK
+//!   returns it, where upstream returns `{}`;
 //! - a control error response whose `error` is `null` reads as
 //!   `Unknown error` and one that is not a string as its JSON text, where
 //!   upstream gives the Python text `None` or the `repr` of the value;
@@ -62,12 +67,30 @@
 //!   empty content, which the API refuses; ported from the upstream branch
 //!   `fix/empty-deny-message` (`5446296`), not yet on an upstream tag
 //!   (`[wire.blank-deny-message]`);
-//! - a `keep_alive` line is dropped before the error-result bookkeeping, as
-//!   the TypeScript SDK drops it, so an error result followed by a
-//!   `keep_alive` line and a failing exit still ends with
-//!   [`ErrorKind::ResultError`](crate::ErrorKind::ResultError), where
-//!   upstream forgets the error result on that line and raises the process
-//!   error (`[behavior.keep-alive-keeps-error-result]`);
+//! - the first prompt, and the control calls made during the handshake,
+//!   are written right after the initialize request, as the TypeScript SDK
+//!   0.3.335 writes them, where upstream waits for the answer
+//!   (`[behavior.prompt-after-initialize-request]`); a session that
+//!   registers hooks or a permission callback, or sends MCP servers in the
+//!   request, holds the prompt and `interrupt` for the answer, and writes no
+//!   prompt after a failed initialize
+//!   (`[behavior.prompt-held-for-initialize-answer]`);
+//! - the error result that a failing exit ends with is kept as the
+//!   TypeScript SDK 0.3.335 keeps it, where upstream forgets it on every
+//!   frame but `session_state_changed`
+//!   (`[behavior.error-result-kept-across-typescript-frames]`). The
+//!   bookkeeping skips the frames that SDK hands over before it: a
+//!   `keep_alive` line, which is also dropped
+//!   (`[behavior.keep-alive-keeps-error-result]`), the `system` frames
+//!   `session_state_changed`, `session_writes_lost`, `plugin_install`,
+//!   `post_turn_summary`, `task_summary` and `session_metadata`, a `system`
+//!   frame whose subtype starts with `ui_` and that holds an `op` key, and
+//!   the `active_goal` and `autocompact_state` frames. A model-less turn (a
+//!   success result with `num_turns` 0 and an empty `result`) keeps the
+//!   error result before it aside until a frame that is not a `system`
+//!   one, a `compact_boundary` or an `init` clears it. Every other frame
+//!   forgets the error result, so the exit then ends with
+//!   [`ErrorKind::Process`](crate::ErrorKind::Process);
 //! - with [`McpServersDelivery::Initialize`](crate::McpServersDelivery),
 //!   what an unset delivery means for a CLI the SDK starts, the
 //!   initialize request carries the MCP servers that are not in-process,
@@ -200,9 +223,6 @@ pub(crate) use initialize::SessionConfig;
 use run_end::RunEndTracker;
 
 const MESSAGE_QUEUE_CAPACITY: usize = 100;
-/// Bytes of JSON text the reader holds for the application beyond the
-/// queue before it stops reading the CLI output.
-const HELD_FRAMES_BUDGET: usize = 16 * 1024 * 1024;
 const REQUEST_ID_RANDOM_CHARS: usize = 8;
 
 /// Time a control request waits for its response.
@@ -277,7 +297,28 @@ struct Shared {
     resume: Mutex<Option<ResumeDir>>,
     /// Set once the reader has stopped and `reader_end` says why.
     reader_done: tokio::sync::watch::Sender<bool>,
+    /// Where the initialize handshake stands.
+    handshake: tokio::sync::watch::Sender<Handshake>,
 }
+
+/// Where the initialize handshake of a session stands.
+#[derive(Clone)]
+enum Handshake {
+    /// No handshake was started: nothing waits for one.
+    Idle,
+    /// The handshake started; the initialize request is not written yet.
+    Writing,
+    /// The initialize request is written; its answer has not come.
+    Written,
+    /// The handshake ended, with the error that ended it, if any.
+    Answered(Option<Error>),
+}
+
+/// The control calls that wait behind a held prompt, the `Let` set of the
+/// TypeScript SDK 0.3.335. Every other control call goes right after the
+/// initialize request.
+const HELD_CONTROL_CALLS: [&str; 3] =
+    ["interrupt", "cancel_async_message", "update_queued_message"];
 
 struct State {
     outbox: Option<mpsc::Sender<Result<Value>>>,
@@ -380,6 +421,13 @@ impl Shared {
         self.submit(Outgoing::Frame(format!("{frame}\n"))).await
     }
 
+    /// Writes the JSON text of a frame, without its line feed, like
+    /// [`write_frame`](Self::write_frame).
+    async fn write_text(&self, mut frame: String) -> Result<()> {
+        frame.push('\n');
+        self.submit(Outgoing::Frame(frame)).await
+    }
+
     async fn submit(&self, what: Outgoing) -> Result<()> {
         let jobs = self.state().writer_jobs.take();
         if let Some(jobs) = jobs {
@@ -418,18 +466,29 @@ impl Shared {
                 _ => "Unknown error".to_owned(),
             }))
         } else {
-            Ok(field("response")
-                .filter(|payload| payload.is_object())
-                .cloned()
-                .unwrap_or_else(|| json!({})))
+            Ok(field("response").cloned().unwrap_or_else(|| json!({})))
         };
         let _ = waiter.send(outcome);
     }
 
-    fn mirror(&self, frame: &Value) {
+    /// Hands a transcript mirror frame to the mirror. Without a mirror the
+    /// frame is ignored, as upstream ignores it without a batcher. With
+    /// one, a frame that lacks `filePath` or `entries` ends the session with
+    /// [`ErrorKind::MessageParse`] carrying the frame, as upstream's
+    /// `KeyError` ends its reader; a frame whose keys hold another JSON type
+    /// is logged and ignored.
+    fn mirror(&self, frame: &Value) -> Result<()> {
         let Some(mirror) = &self.config.mirror else {
-            return;
+            return Ok(());
         };
+        for key in ["filePath", "entries"] {
+            if frame.get(key).is_none() {
+                return Err(Error::message_parse(
+                    format!("Malformed transcript_mirror frame: missing '{key}'"),
+                    Some(frame.clone()),
+                ));
+            }
+        }
         match (
             frame.get("filePath").and_then(Value::as_str),
             frame.get("entries").and_then(Value::as_array),
@@ -439,9 +498,47 @@ impl Shared {
             }
             _ => tracing::warn!("Ignoring a malformed transcript_mirror frame"),
         }
+        Ok(())
     }
 
+    /// Waits until a write may follow the initialize handshake: at once
+    /// when no handshake was started or it has ended, once the initialize
+    /// request is written when `held` is false, and once its answer has
+    /// come when `held` is true. A held write fails with the error that
+    /// ended the handshake, so nothing held is written after a failed
+    /// initialize.
+    async fn after_initialize(&self, held: bool) -> Result<()> {
+        let mut phase = self.handshake.subscribe();
+        let phase = phase
+            .wait_for(|phase| match phase {
+                Handshake::Idle | Handshake::Answered(_) => true,
+                Handshake::Writing => false,
+                Handshake::Written => !held,
+            })
+            .await
+            .map_err(|_| session_closed())?;
+        match &*phase {
+            Handshake::Answered(Some(error)) if held => Err(error.clone()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Marks the end of the handshake, unless it has already ended.
+    fn end_handshake(&self, failure: Option<Error>) {
+        self.handshake.send_if_modified(|phase| {
+            if matches!(phase, Handshake::Answered(_)) {
+                return false;
+            }
+            *phase = Handshake::Answered(failure);
+            true
+        });
+    }
+
+    /// Closes the standard input once the run has ended, and never before
+    /// the initialize handshake has: a prompt written right after the
+    /// initialize request must not close the input the answer depends on.
     async fn wait_for_run_end_and_end_input(&self) {
+        let _ = self.after_initialize(true).await;
         self.run.wait_for_end().await;
         self.end_input().await;
     }
@@ -453,7 +550,15 @@ impl Shared {
         }
     }
 
+    /// Writes the messages of a prompt stream, then closes the standard
+    /// input: once the run of the last message has ended, or, when the
+    /// stream wrote nothing, once the handshake has ended, since the CLI
+    /// answers initialize while it reads its input.
     async fn stream_input(&self, mut input: InputStream) {
+        if let Err(error) = self.after_initialize(self.config.holds_prompt).await {
+            tracing::debug!("The prompt stream is not written: {error}");
+            return;
+        }
         let mut written = 0_usize;
         loop {
             let message = match AssertUnwindSafe(input.next()).catch_unwind().await {
@@ -485,6 +590,7 @@ impl Shared {
         if written > 0 {
             self.wait_for_run_end_and_end_input().await;
         } else {
+            let _ = self.after_initialize(true).await;
             self.end_input().await;
         }
     }
@@ -524,50 +630,24 @@ fn reader_lost() -> Error {
     Error::connection_closed("The session stopped reading the CLI output because of a panic")
 }
 
-/// Frames for the application that did not fit in its queue, in order,
-/// with the size of their JSON text.
+/// Frames for the application that did not fit in its queue, in order.
 #[derive(Default)]
 struct Held {
     frames: VecDeque<Value>,
-    bytes: usize,
 }
 
 impl Held {
     fn push(&mut self, frame: Value) {
-        self.bytes += json_size(&frame);
         self.frames.push_back(frame);
     }
 
     fn pop(&mut self) -> Option<Value> {
-        let frame = self.frames.pop_front()?;
-        self.bytes = self.bytes.saturating_sub(json_size(&frame));
-        Some(frame)
+        self.frames.pop_front()
     }
 
     fn is_empty(&self) -> bool {
         self.frames.is_empty()
     }
-
-    fn is_full(&self) -> bool {
-        self.bytes >= HELD_FRAMES_BUDGET
-    }
-}
-
-/// Length of the JSON text of a frame, counted without building it.
-fn json_size(frame: &Value) -> usize {
-    struct Count(usize);
-    impl std::io::Write for Count {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 += bytes.len();
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut count = Count(0);
-    let _ = serde_json::to_writer(&mut count, frame);
-    count.0
 }
 
 /// Waits for the flush in progress, if any, and clears it.
@@ -592,7 +672,7 @@ async fn read_messages(shared: Arc<Shared>, outbox: mpsc::Sender<Result<Value>>)
         outbox: outbox.clone(),
     };
     let mut frames = shared.transport.read_messages();
-    let mut last_error_result: Option<Value> = None;
+    let mut error_result = ErrorResult::default();
     let mut held = Held::default();
     let mut flushing: Option<BoxFuture<'static, ()>> = None;
     let stop = loop {
@@ -608,7 +688,7 @@ async fn read_messages(shared: Arc<Shared>, outbox: mpsc::Sender<Result<Value>>)
                     permit.send(Ok(frame));
                 }
             }
-            frame = frames.next(), if !held.is_full() => {
+            frame = frames.next() => {
                 let Some(frame) = frame else {
                     break Stop::Ended(None);
                 };
@@ -619,9 +699,10 @@ async fn read_messages(shared: Arc<Shared>, outbox: mpsc::Sender<Result<Value>>)
                     Ok(frame) => frame,
                     Err(error) => break Stop::Ended(Some(error)),
                 };
-                let Some(frame) = route(&shared, frame, &mut last_error_result, &mut flushing)
-                else {
-                    continue;
+                let frame = match route(&shared, frame, &mut error_result, &mut flushing) {
+                    Ok(Some(frame)) => frame,
+                    Ok(None) => continue,
+                    Err(error) => break Stop::Ended(Some(error)),
                 };
                 if flushing.is_some() || !held.is_empty() {
                     held.push(frame);
@@ -638,7 +719,7 @@ async fn read_messages(shared: Arc<Shared>, outbox: mpsc::Sender<Result<Value>>)
     };
     let (failure, deliver) = match stop {
         Stop::Ended(failure) => (
-            failure.map(|error| exit_error(error, last_error_result)),
+            failure.map(|error| exit_error(error, error_result.take())),
             true,
         ),
         Stop::Abandoned => (None, false),
@@ -683,19 +764,95 @@ async fn deliver_the_rest(
     }
 }
 
+/// The error result a failing exit ends with, kept as the TypeScript SDK
+/// 0.3.335 keeps its text in `readMessages`.
+///
+/// A `result` frame sets it: an error result is kept, any other result
+/// forgets it. Frames the TypeScript SDK hands over before its bookkeeping
+/// leave it in place: `keep_alive`, `session_state_changed`, the `system`
+/// frames `session_writes_lost`, `plugin_install`, `post_turn_summary`,
+/// `task_summary` and `session_metadata`, the `system` frames whose subtype
+/// starts with `ui_` and that hold an `op` key, and the `active_goal` and
+/// `autocompact_state` frames. Every other frame forgets it.
+///
+/// A model-less turn (a success result with `num_turns` 0 and an empty
+/// `result`, such as a local slash command) forgets it too, but the error
+/// result before it is kept aside and still ends a failing exit, until a
+/// frame that is not a `system` one, or a `compact_boundary`, clears it.
+#[derive(Default)]
+struct ErrorResult {
+    last: Option<Value>,
+    before_model_less_turns: Option<Value>,
+    model_less_turn_ended: bool,
+}
+
+impl ErrorResult {
+    fn observe_result(&mut self, frame: &Value) {
+        let is_error = frame.get("is_error").and_then(Value::as_bool) == Some(true);
+        self.last = is_error.then(|| frame.clone());
+        self.model_less_turn_ended = !is_error
+            && frame.get("subtype").and_then(Value::as_str) == Some("success")
+            && frame.get("num_turns").and_then(Value::as_i64) == Some(0)
+            && frame.get("result").and_then(Value::as_str) == Some("");
+        if !self.model_less_turn_ended {
+            self.before_model_less_turns.clone_from(&self.last);
+        }
+    }
+
+    /// Observes a frame other than a `result`, a `keep_alive` or a control
+    /// frame.
+    fn observe(&mut self, frame: &Value) {
+        let kind = frame.get("type").and_then(Value::as_str);
+        let subtype = frame.get("subtype").and_then(Value::as_str);
+        let keeps = match kind {
+            Some("active_goal" | "autocompact_state") => true,
+            Some("system") => match subtype {
+                Some(
+                    "session_state_changed"
+                    | "session_writes_lost"
+                    | "plugin_install"
+                    | "post_turn_summary"
+                    | "task_summary"
+                    | "session_metadata",
+                ) => true,
+                Some(subtype) => subtype.starts_with("ui_") && frame.get("op").is_some(),
+                None => false,
+            },
+            _ => false,
+        };
+        if keeps {
+            return;
+        }
+        self.last = None;
+        if kind == Some("system") && subtype == Some("init") {
+            self.model_less_turn_ended = false;
+        } else if kind != Some("system") || subtype == Some("compact_boundary") {
+            self.before_model_less_turns = None;
+            self.model_less_turn_ended = false;
+        }
+    }
+
+    /// The error result a failing exit ends with, if any.
+    fn take(self) -> Option<Value> {
+        match self.last {
+            Some(result) => Some(result),
+            None if self.model_less_turn_ended => self.before_model_less_turns,
+            None => None,
+        }
+    }
+}
+
 /// Routes one frame. Returns the frame when it is meant for the
-/// application. A `result` frame starts the flush of the transcript
-/// mirror, which the frame then waits for.
+/// application, and an error when the frame ends the session. A `result`
+/// frame starts the flush of the transcript mirror, which the frame then
+/// waits for.
 fn route(
     shared: &Arc<Shared>,
     frame: Value,
-    last_error_result: &mut Option<Value>,
+    error_result: &mut ErrorResult,
     flushing: &mut Option<BoxFuture<'static, ()>>,
-) -> Option<Value> {
-    let is_session_state = |frame: &Value| {
-        frame.get("subtype").and_then(Value::as_str) == Some("session_state_changed")
-    };
-    match frame.get("type").and_then(Value::as_str) {
+) -> Result<Option<Value>> {
+    Ok(match frame.get("type").and_then(Value::as_str) {
         Some("control_response") => {
             shared.complete_request(&frame);
             None
@@ -709,17 +866,15 @@ fn route(
             None
         }
         Some("transcript_mirror") => {
-            shared.mirror(&frame);
+            shared.mirror(&frame)?;
             None
         }
         Some("keep_alive") => None,
         Some("system") => {
             if shared.run.observe_system(&frame) {
-                return None;
+                return Ok(None);
             }
-            if !is_session_state(&frame) {
-                *last_error_result = None;
-            }
+            error_result.observe(&frame);
             Some(frame)
         }
         Some("result") => {
@@ -734,19 +889,18 @@ fn route(
                 }));
             }
             shared.run.observe_result();
-            let is_error = frame.get("is_error").and_then(Value::as_bool) == Some(true);
-            *last_error_result = is_error.then(|| frame.clone());
+            error_result.observe_result(&frame);
             Some(frame)
         }
         kind => {
-            *last_error_result = None;
+            error_result.observe(&frame);
             let on_main_thread = frame.get("parent_tool_use_id").is_none_or(Value::is_null);
             if matches!(kind, Some("assistant" | "stream_event")) && on_main_thread {
                 shared.run.observe_main_thread_activity();
             }
             Some(frame)
         }
-    }
+    })
 }
 
 /// The CLI ends a failed run with an error result and then exits with a
@@ -808,6 +962,7 @@ impl ControlSession {
             closing: tokio::sync::Mutex::new(false),
             resume: Mutex::new(None),
             reader_done: tokio::sync::watch::Sender::new(false),
+            handshake: tokio::sync::watch::Sender::new(Handshake::Idle),
         });
         if let Some(mirror) = &shared.config.mirror {
             mirror.attach(MirrorErrorReporter::new(shared.mirror_errors.clone()));
@@ -836,7 +991,10 @@ impl ControlSession {
     /// Creates the session of these options like
     /// [`for_options`](Self::for_options), after loading the session to
     /// resume from the store of the options, when there is one, into a
-    /// temporary config directory the child runs with. The directory belongs
+    /// temporary config directory the child runs with. A `can_use_tool`
+    /// callback next to a `permission_prompt_tool_name` is refused after
+    /// that load, as upstream refuses it once the store is read, and the
+    /// directory is removed. The directory belongs
     /// to the session and is removed when it closes; with a custom
     /// transport nothing is loaded, since the options never reach the
     /// transport.
@@ -853,6 +1011,12 @@ impl ControlSession {
                 None
             }
         };
+        if let Err(error) = options.check_can_use_tool() {
+            if let Some(materialized) = materialized {
+                materialized.directory.remove().await;
+            }
+            return Err(error);
+        }
         if let Some(warning) = shadowed
             && first_shadowed_warning(&warning)
         {
@@ -866,9 +1030,16 @@ impl ControlSession {
         let Some(materialized) = materialized else {
             return Self::for_options(&options, transport);
         };
-        let (session, inbox) = Self::for_options(&materialized.apply(&options), transport)?;
-        *session.shared.lock_resume() = Some(materialized.directory);
-        Ok((session, inbox))
+        match Self::for_options(&materialized.apply(&options), transport) {
+            Ok((session, inbox)) => {
+                *session.shared.lock_resume() = Some(materialized.directory);
+                Ok((session, inbox))
+            }
+            Err(error) => {
+                materialized.directory.remove().await;
+                Err(error)
+            }
+        }
     }
 
     /// Closes the session on a detached task, for the paths that cannot
@@ -882,12 +1053,46 @@ impl ControlSession {
     }
 
     /// Connects the transport, starts the reader, and performs the
-    /// initialize handshake, which registers the hooks before any prompt.
+    /// initialize handshake, which registers the hooks before any held
+    /// prompt.
     pub(crate) async fn open(&self) -> Result<()> {
-        self.shared.transport.connect().await?;
-        self.start();
-        self.initialize().await?;
-        Ok(())
+        self.begin_handshake();
+        let opened = async {
+            self.shared.transport.connect().await?;
+            self.start();
+            self.initialize().await?;
+            Ok(())
+        }
+        .await;
+        self.shared.end_handshake(opened.as_ref().err().cloned());
+        opened
+    }
+
+    /// Marks the handshake as started, so the writes and control calls made
+    /// from now on wait for it as [`wait_for_first_prompt`](Self::wait_for_first_prompt)
+    /// says. [`open`](Self::open) calls it; a caller that publishes the
+    /// session before it opens it calls it first.
+    pub(crate) fn begin_handshake(&self) {
+        self.shared.handshake.send_if_modified(|phase| {
+            if !matches!(phase, Handshake::Idle) {
+                return false;
+            }
+            *phase = Handshake::Writing;
+            true
+        });
+    }
+
+    /// Waits until the first prompt may be written: right after the
+    /// initialize request, as the TypeScript SDK 0.3.335 writes it, or,
+    /// when the session holds it (hooks, a permission callback, or MCP
+    /// servers in the request), once the initialize answer has come. A
+    /// held prompt is never written after a failed initialize: the tool
+    /// calls of its turn would run without the hooks and the permission
+    /// callback the program registered (rule R0(d)).
+    pub(crate) async fn wait_for_first_prompt(&self) -> Result<()> {
+        self.shared
+            .after_initialize(self.shared.config.holds_prompt)
+            .await
     }
 
     fn start(&self) {
@@ -1039,7 +1244,13 @@ impl ControlSession {
             shared,
             request_id: &request_id,
         };
+        let is_initialize = subtype == "initialize";
         let exchange = async {
+            if !is_initialize {
+                let held =
+                    shared.config.holds_prompt && HELD_CONTROL_CALLS.contains(&subtype.as_str());
+                shared.after_initialize(held).await?;
+            }
             shared
                 .write_frame(&json!({
                     "type": "control_request",
@@ -1047,6 +1258,15 @@ impl ControlSession {
                     "request": request,
                 }))
                 .await?;
+            if is_initialize {
+                shared.handshake.send_if_modified(|phase| {
+                    if !matches!(phase, Handshake::Writing) {
+                        return false;
+                    }
+                    *phase = Handshake::Written;
+                    true
+                });
+            }
             response.await.unwrap_or_else(|_| Err(session_closed()))
         };
         tokio::time::timeout(limit, exchange)
@@ -1113,6 +1333,7 @@ impl ControlSession {
         }
         shared.run.mark_closed();
         shared.state().closed = true;
+        shared.end_handshake(Some(session_closed()));
         if let Some(mirror) = &shared.config.mirror {
             mirror.close().await;
         }

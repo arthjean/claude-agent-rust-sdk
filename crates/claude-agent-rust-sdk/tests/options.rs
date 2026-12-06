@@ -701,26 +701,15 @@ fn can_use_tool_puts_the_stdio_permission_prompt_tool_on_the_command_line_only()
 }
 
 #[test]
-fn can_use_tool_with_permission_prompt_tool_name_is_a_config_error() {
-    let message = config_error(
-        ClaudeAgentOptions::builder()
+fn can_use_tool_with_permission_prompt_tool_name_builds() {
+    for name in ["CustomTool", "stdio"] {
+        let built = ClaudeAgentOptions::builder()
             .can_use_tool(allow_everything)
-            .permission_prompt_tool_name("CustomTool")
-            .build(),
-    );
-    assert_eq!(
-        message,
-        "can_use_tool callback cannot be used with permission_prompt_tool_name. Please use one \
-         or the other."
-    );
-
-    let reversed_order = config_error(
-        ClaudeAgentOptions::builder()
-            .permission_prompt_tool_name("stdio")
-            .can_use_tool(allow_everything)
-            .build(),
-    );
-    assert_eq!(reversed_order, message);
+            .permission_prompt_tool_name(name)
+            .build()
+            .unwrap();
+        assert_eq!(built.permission_prompt_tool_name.as_deref(), Some(name));
+    }
 }
 
 #[test]

@@ -142,7 +142,11 @@ async fn each_control_request_runs_one_handler_tracked_until_it_answers() {
         .filter(|frame| frame["type"] == "control_response")
         .map(|frame| frame["response"]["request_id"].clone())
         .collect();
-    assert_eq!(answered, [json!("hook-1")]);
+    assert_eq!(
+        answered,
+        [Value::Null, json!("hook-1")],
+        "the request without an id is answered at once, with no id"
+    );
     session.close().await.unwrap();
 }
 
@@ -291,7 +295,7 @@ async fn mirror_frames_go_to_the_attached_mirror_and_results_wait_for_its_flush(
         "filePath": "/projects/p/s.jsonl",
         "entries": [{"uuid": "a"}, {"uuid": "b"}],
     }));
-    transport.push_frame(json!({"type": "transcript_mirror", "filePath": 7}));
+    transport.push_frame(json!({"type": "transcript_mirror", "filePath": 7, "entries": []}));
     transport.push_frame(result("first"));
     assert_eq!(inbox.recv().await.unwrap().unwrap()["result"], "first");
     assert_eq!(mirror.events(), ["enqueue /projects/p/s.jsonl 2", "flush"]);

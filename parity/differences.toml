@@ -336,24 +336,6 @@ typescript = '"MCP error -32602: Input validation error: Invalid arguments for t
 category = "deliberate"
 reason = "Both SDKs return the validator's message after the same prefix (__init__.py:630-632); Python's jsonschema quotes the property name with Python repr, the Rust jsonschema crate with JSON quotes. Message wording is not matched (a non-goal of tasks/prd-parity-hardening.md)."
 
-[wire.hook-output-key-order]
-case = "hook-callback"
-location = "frame control_response:hook-1 /response/response (key order)"
-python = '["decision","reason","systemMessage","hookSpecificOutput"]'
-rust = '["decision","systemMessage","reason","hookSpecificOutput"]'
-typescript = '["decision","reason","systemMessage","hookSpecificOutput"]'
-category = "deliberate"
-reason = "Python sends the dict the callback built, in the order it wrote the keys (query.py:704-709); the typed Rust SyncHookOutput writes its fields in the order upstream SyncHookJSONOutput declares them (types.py:815-852). The CLI reads the object by key."
-
-[wire.hook-output-key-order-control]
-case = "hook-callback"
-location = "frame control_response:hook-2 /response/response (key order)"
-python = '["continue","stopReason","suppressOutput"]'
-rust = '["continue","suppressOutput","stopReason"]'
-typescript = '["continue","stopReason","suppressOutput"]'
-category = "deliberate"
-reason = "Same cause as hook-output-key-order: field declaration order of SyncHookJSONOutput on the Rust side, the callback's own order on the Python side."
-
 [wire.blank-deny-message]
 case = "permission-deny-blank-message"
 location = "frame control_response:perm-1 /response/response/message"
@@ -494,6 +476,38 @@ category = "deliberate"
 reason = "CLI 2.1.333 writes `keep_alive` every 30 seconds while it waits on background work with stdin closed. It is a liveness line, not a conversation event, so it must not turn the error the CLI reported into a bare exit code."
 test = "crates/claude-agent-rust-sdk/tests/query.rs::keep_alive_lines_are_dropped_and_leave_the_error_result_in_place"
 
+[behavior.error-result-kept-across-typescript-frames]
+summary = "The frames after an error result that make the SDK forget it before a failing exit"
+python = "Every frame but `session_state_changed` forgets it, so an exit with a non-zero code that follows a `session_writes_lost`, `plugin_install`, `post_turn_summary`, `task_summary`, `session_metadata`, `ui_*` with `op`, `active_goal` or `autocompact_state` frame, or a model-less turn, raises `ProcessError`."
+rust = "Those frames leave the error result in place, as the TypeScript SDK 0.3.335 hands them over before its bookkeeping, and a model-less turn (success, `num_turns` 0, `result` empty) keeps the error result before it aside until a frame that is not a `system` one, a `compact_boundary` or an `init` clears it: the exit ends with `ResultError` carrying that result."
+ref = "src/claude_agent_sdk/_internal/query.py:538-546"
+anchor = "error result. Mirrors the TypeScript SDK's reset logic."
+category = "deliberate"
+reason = "Rule R3(a): Python's comment says its reset mirrors the TypeScript SDK, so Rust follows the TypeScript list of `readMessages` (`lastErrorResultText`, `errorTextBeforeModelLessTurns`), rows CT61, TY30, TY32. Also shown for the model-less turn: `tests/query.rs::a_model_less_turn_keeps_the_error_result_before_it_for_a_failing_exit`."
+rows = ["CT61", "TY30", "TY32"]
+test = "crates/claude-agent-rust-sdk/tests/query.rs::an_error_result_survives_a_session_writes_lost_frame_before_a_failing_exit"
+
+[behavior.prompt-after-initialize-request]
+summary = "When the first prompt is written, for a session that registers no hook, no permission callback, and no MCP server in the initialize request"
+python = "The prompt is written once the initialize answer has come; a control call made during the handshake is sent at once."
+rust = "The prompt is written right after the initialize request, before its answer, as the TypeScript SDK 0.3.335 writes it; a control call made during the handshake is written right after the request too, and messages the CLI writes before its answer can be read. A failed initialize still ends the query or the connect with its error, and the CLI is closed."
+ref = "src/claude_agent_sdk/_internal/client.py:181-183"
+anchor = "# (matching TypeScript SDK behavior)"
+category = "deliberate"
+reason = "Rule R3(a): Python's comment says its order matches the TypeScript SDK, so Rust follows the TypeScript SDK, which starts the turn without waiting a round trip. Where a hook, a permission callback or an MCP server is registered, the prompt is held instead (`[behavior.prompt-held-for-initialize-answer]`). Also shown for the client: `tests/handshake.rs::connect_with_prompt_returns_when_the_cli_answers_initialize_after_the_prompt`."
+test = "crates/claude-agent-rust-sdk/tests/handshake.rs::query_writes_the_prompt_right_after_the_initialize_request_when_nothing_holds_it"
+
+[behavior.prompt-held-for-initialize-answer]
+summary = "The first prompt of a session that registers hooks (blocking or not) or a permission callback"
+python = "The prompt is written once the initialize answer has come, and not at all when initialize fails."
+rust = "The prompt, and an `interrupt` made during the handshake, wait for the initialize answer, and a failed initialize writes no prompt, where the TypeScript SDK, which rule R3(a) selects for the order of the handshake, writes them right after the initialize request. Sessions that send MCP servers in the initialize request hold the prompt too, as the TypeScript SDK holds it."
+ref = "src/claude_agent_sdk/_internal/client.py:177-178"
+anchor = "await query.initialize()"
+category = "rust-floor"
+reason = "Clause R0(d) keeps this guard: without it, a turn's tool calls could run before the hooks and the permission callback are registered, or after initialize failed, with neither of them. The TypeScript SDK 0.3.335 holds the prompt only for a hook set to block or launch fields (`hasHookSetToBlock()||sendsLaunchFields()`) and writes it at once for other hooks or a permission callback, and an unheld prompt runs even when initialize fails. Also shown for a failed initialize: `tests/handshake.rs::a_held_prompt_is_not_written_after_a_failed_initialize`."
+rows = ["CT10"]
+test = "crates/claude-agent-rust-sdk/tests/handshake.rs::a_permission_callback_holds_the_prompt_until_the_initialize_answer"
+
 [behavior.flat-error-enum]
 summary = "An error caught by its parent class"
 python = "`ResultError` subclasses `ProcessError` and `CLINotFoundError` subclasses `CLIConnectionError`, so `except ProcessError` also catches a result error."
@@ -556,13 +570,13 @@ reason = "A typed response holds a value in every field. CLI 2.1.329 sends every
 test = "crates/claude-agent-rust-sdk/tests/types.rs::a_context_usage_answer_without_its_required_fields_reads_them_as_empty_values"
 
 [behavior.malformed-control-frames]
-summary = "A control request without `request_id`, or a control response whose `response` is not an object"
-python = "A `KeyError` (or, for the response, an `AttributeError`) ends the reader task, and the session with it."
-rust = "The frame is logged and ignored; the session goes on."
-ref = "src/claude_agent_sdk/_internal/query.py:433"
-anchor = "req_id = request[\"request_id\"]"
+summary = "A control response whose outer `response` is not an object"
+python = "An `AttributeError` ends the reader task, and the session with it."
+rust = "The frame is logged and ignored; the session goes on. A control request without `request_id` is answered with an error that carries no id, as the TypeScript SDK answers it (row CT58), and the payload of a success answer that is not an object is returned as sent, as the TypeScript SDK returns it (row CT29)."
+ref = "src/claude_agent_sdk/_internal/query.py:453-454"
+anchor = "request_id = response.get(\"request_id\")"
 category = "rust-more-robust"
-reason = "One malformed frame from the CLI must not end the session."
+reason = "One malformed frame from the CLI must not end the session. Also shown for the two TypeScript alignments: `tests/control_protocol.rs::a_control_request_without_request_id_is_answered_with_an_error_that_has_no_id` and `tests/control_protocol.rs::server_info_returns_an_initialize_answer_that_is_not_an_object_as_sent`."
 test = "crates/claude-agent-rust-sdk/tests/control_protocol.rs::a_control_response_whose_response_is_not_an_object_is_ignored_and_the_session_goes_on"
 
 [behavior.malformed-control-request-body]
@@ -576,13 +590,13 @@ reason = "A request the SDK cannot read is still a request: an error answer lets
 test = "crates/claude-agent-rust-sdk/tests/control_protocol.rs::unsupported_control_request_gets_an_error_and_the_session_continues"
 
 [behavior.malformed-mirror-frames]
-summary = "A transcript mirror frame without a valid `filePath`"
-python = "A `KeyError` ends the reader task, and the session with it."
-rust = "The frame is logged and ignored; the next frames are still mirrored and the result is delivered."
+summary = "A transcript mirror frame whose `filePath` or `entries` is present but holds another JSON type"
+python = "The values are handed to the batcher unchecked (`transcript_mirror_batcher.py:81-83`): a `filePath` that is not a string is queued and fails in the flush, which logs it; `entries` that is not a list is queued when it has a length (a string, an object) and ends the reader with `TypeError` otherwise (a number, `null`, a boolean)."
+rust = "The frame is logged and ignored; the next frames are still mirrored and the result is delivered. A frame that lacks either key ends the session with `MessageParse`, as Python's `KeyError` does (row CT93)."
 ref = "src/claude_agent_sdk/_internal/query.py:482-488"
 anchor = "message[\"filePath\"], message[\"entries\"]"
 category = "rust-more-robust"
-reason = "One malformed frame from the CLI must not end the session."
+reason = "One frame from the CLI whose values the batcher cannot read must not end the session. Also shown for a missing key: `tests/transcript_mirror.rs::a_mirror_frame_without_file_path_or_entries_ends_the_stream_with_a_parse_error_when_a_store_is_set`."
 test = "crates/claude-agent-rust-sdk/src/lib.rs::control::tests::mirror_frames_go_to_the_attached_mirror_and_results_wait_for_its_flush"
 
 [behavior.pending-requests-fail-at-end]
@@ -690,11 +704,12 @@ test = "crates/claude-agent-rust-sdk/src/lib.rs::sessions::tests::a_session_id_f
 [behavior.control-routed-past-unread-messages]
 summary = "Control traffic while the application is not reading its messages"
 python = "The reader stops at 100 unread messages, so an `interrupt` sent from the loop that reads them times out after 60 s, and hooks and permission requests wait unanswered."
-rust = "The reader keeps routing control responses and requests while up to 16 MiB of messages wait for the application, beyond the queue of 100, and stops reading only past that budget. A `result` does not stop the routing while the transcript mirror flushes either (`[behavior.run-end-before-mirror-flush]`)."
+rust = "The reader never stops reading the CLI output, as the TypeScript SDK 0.3.335 reads into an unbounded queue: control responses and requests are routed however many messages wait for the application, beyond the queue of 100. A `result` does not stop the routing while the transcript mirror flushes either (`[behavior.run-end-before-mirror-flush]`)."
 ref = "src/claude_agent_sdk/_internal/query.py:259-261"
 anchor = '](max_buffer_size=100)'
 category = "rust-more-robust"
-reason = "An application often waits on that very control traffic before it reads again; the budget keeps memory bounded when it never reads."
+reason = "Rule R3(b), row CT63: the TypeScript SDK keeps reading where Python stops, and an application often waits on that very control traffic before it reads again. Unread messages take memory until they are read, as in TypeScript. Also shown past 32 MiB: `tests/control_protocol.rs::a_permission_request_is_answered_behind_thirty_two_mebibytes_of_unread_messages`."
+rows = ["CT63"]
 test = "crates/claude-agent-rust-sdk/tests/control_protocol.rs::interrupt_is_answered_while_unread_messages_wait_for_the_application"
 
 [behavior.otel-propagators-names]
@@ -706,16 +721,6 @@ anchor = 'propagate.inject(carrier)'
 category = "deliberate"
 reason = "Rust has no entry point registry, and a library depends on the OpenTelemetry API alone, which ships no propagator."
 test = "crates/claude-agent-rust-sdk/tests/otel.rs::otel_propagators_chooses_what_is_written_without_a_global_propagator"
-
-[behavior.malformed-stream-close-timeout]
-summary = "A `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT` that is not an integer"
-python = "`int()` raises `ValueError`, so the connect fails."
-rust = "The initialize timeout stays at 60 s and a warning is logged. A value `int()` accepts, such as `120_000`, is read the same way on both sides."
-ref = "src/claude_agent_sdk/client.py:178-181"
-anchor = 'initialize_timeout_ms = int('
-category = "rust-more-robust"
-reason = "The variable only lengthens a timeout; a typo in it should not stop the session. Also shown for the warning: `control::initialize::tests::a_stream_close_timeout_that_is_not_an_integer_is_ignored_with_a_warning`; `120_000`: `control::initialize::tests::the_stream_close_timeout_is_read_with_the_grammar_of_python_int`."
-test = "crates/claude-agent-rust-sdk/src/lib.rs::control::initialize::tests::initialize_timeout_is_the_larger_of_sixty_seconds_and_the_variable"
 
 [behavior.read-messages-once-per-connection]
 summary = "A second `read_messages` on one connection"
