@@ -9,12 +9,24 @@
 //!   sent as a separate argument could switch one on. Python sends two
 //!   arguments. The exceptions keep two arguments: the fixed `stream-json`
 //!   values of `--output-format` and `--input-format`, the system prompt
-//!   (which the TypeScript SDK sends in the initialize request), and the
-//!   JSON-or-path flags `--settings`, `--mcp-config` and
+//!   that a transport the application built still writes (see the next
+//!   item), and the JSON-or-path flags `--settings`, `--mcp-config` and
 //!   `--system-prompt-file` and the extra args, whose value goes in the
 //!   equals form only when it is longer than one character and starts with
 //!   `-`, so a lone `-` stays a separate argument (TypeScript's rule, which
 //!   Python's comment says it mirrors);
+//! - for a CLI the session starts, the system prompt and the append text
+//!   of a preset are left off the command line (no `--system-prompt`, not
+//!   even the empty one Python sends when it is unset, and no
+//!   `--append-system-prompt`): the session sends them in the initialize
+//!   request, as the TypeScript SDK 0.3.335 does, so a prompt longer than
+//!   the command-line limits of Linux (128 KiB for one argument) and
+//!   Windows (32,767 characters) still starts the CLI, and the prompt stays
+//!   off the process list. CLI 2.1.110 is the first to read them there
+//!   (`docs/validation/system-prompt-over-initialize.md`). A prompt file
+//!   keeps `--system-prompt-file`, which TypeScript has no form for, and a
+//!   [`SubprocessTransport`](crate::SubprocessTransport) the application
+//!   builds writes the prompt as Python does (`[wire.system-prompt-*]`);
 //! - the `sandbox` option is merged into the `sandbox` block of the
 //!   settings, key by key, where upstream replaces the whole block, so a
 //!   restriction written in the settings still applies; and with no
@@ -33,10 +45,10 @@
 //!   `--thinking=disabled`, as TypeScript does, which an inherited
 //!   `MAX_THINKING_TOKENS` cannot override, where Python sends
 //!   `--max-thinking-tokens 0`;
-//! - a stdio MCP server is written without its `type` key, which the CLI
-//!   reads as stdio when missing (`[wire.stdio-server-type-key]`);
-//! - with the default [`McpServersDelivery::Initialize`](crate::McpServersDelivery),
-//!   the servers of a map other than the in-process ones are left out of
+//! - with [`McpServersDelivery::Initialize`](crate::McpServersDelivery),
+//!   which a CLI the SDK starts uses unless the delivery is set or
+//!   `extra_args` holds `sdk-url`, the servers of a map other than the
+//!   in-process ones are left out of
 //!   `--mcp-config` and `--await-initialize` is added, so the CLI reads
 //!   them from the initialize request, as the TypeScript SDK does since
 //!   0.3.333, and their secrets stay off the command line
@@ -57,6 +69,7 @@ use super::python_text;
 use crate::cli::Platform;
 use crate::error::{Error, Result};
 use crate::json_map::RemoveKey;
+use crate::types::options::Launch;
 use crate::types::{
     ClaudeAgentOptions, McpServers, SdkPluginType, Skills, SystemPrompt, ThinkingConfig, Tools,
 };
@@ -69,19 +82,25 @@ const BYTE_ORDER_MARK: char = '\u{feff}';
 pub(crate) fn build_arguments(
     options: &ClaudeAgentOptions,
     platform: Platform,
+    launch: Launch,
 ) -> Result<Vec<OsString>> {
     let mut arguments = Arguments::default();
     arguments.pair("--output-format", "stream-json");
     arguments.flag("--verbose");
 
-    match &options.system_prompt {
-        None => arguments.pair("--system-prompt", ""),
-        Some(SystemPrompt::Text(text)) => arguments.pair("--system-prompt", text),
-        Some(SystemPrompt::Custom(custom)) => arguments.pair("--system-prompt", &custom.prompt),
-        Some(SystemPrompt::File(file)) => {
+    match (&options.system_prompt, launch) {
+        (Some(SystemPrompt::File(file)), _) => {
             arguments.unless_dashed("--system-prompt-file", &file.path);
         }
-        Some(SystemPrompt::Preset(preset)) => {
+        (_, Launch::Session) => {}
+        (None, Launch::Application) => arguments.pair("--system-prompt", ""),
+        (Some(SystemPrompt::Text(text)), Launch::Application) => {
+            arguments.pair("--system-prompt", text);
+        }
+        (Some(SystemPrompt::Custom(custom)), Launch::Application) => {
+            arguments.pair("--system-prompt", &custom.prompt);
+        }
+        (Some(SystemPrompt::Preset(preset)), Launch::Application) => {
             if let Some(append) = &preset.append {
                 arguments.pair("--append-system-prompt", append);
             }
@@ -156,7 +175,7 @@ pub(crate) fn build_arguments(
 
     match &options.mcp_servers {
         McpServers::Map(_) => {
-            let split = options.mcp_servers.split(options.mcp_servers_delivery);
+            let split = options.mcp_servers.split(options.mcp_delivery(launch));
             if !split.argv.is_empty() {
                 let config = serde_json::json!({ "mcpServers": split.argv });
                 arguments.unless_dashed("--mcp-config", python_text::json(&config));

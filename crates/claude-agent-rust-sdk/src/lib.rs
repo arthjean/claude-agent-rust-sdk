@@ -16,16 +16,24 @@
 //! # MCP server configurations
 //!
 //! The configurations of the other MCP servers of an [`McpServers::Map`]
-//! (stdio, SSE, HTTP) reach the CLI in the initialize request, over its
-//! standard input, so the `env` and `headers` they often hold stay off the
-//! command line, which the other users of the machine can read. This is
-//! [`McpServersDelivery::Initialize`], the default of
-//! [`ClaudeAgentOptions::mcp_servers_delivery`], and it needs Claude Code
-//! 2.1.326 or newer: an older CLI fails the connection with an error that
-//! names the opt-out, [`McpServersDelivery::Argv`], which passes every
-//! server in `--mcp-config` as the Python SDK does. In-process servers stay
-//! on `--mcp-config` either way, and so do [`McpServers::Json`] and
+//! (stdio, SSE, HTTP) reach a CLI the SDK starts in the initialize
+//! request, over its standard input, so the `env` and `headers` they often
+//! hold stay off the command line, which the other users of the machine
+//! can read. This is [`McpServersDelivery::Initialize`], what an unset
+//! [`ClaudeAgentOptions::mcp_servers_delivery`] means for such a CLI, and
+//! it needs Claude Code 2.1.326 or newer: an older CLI fails the
+//! connection with an error that names the opt-out,
+//! [`McpServersDelivery::Argv`], which passes every server in
+//! `--mcp-config` as the Python SDK does. Claude Code does not hand the
+//! servers of the initialize request on to the Claude Code processes it
+//! starts, such as a background session; `Argv` does. In-process servers
+//! stay on `--mcp-config` either way, and so do [`McpServers::Json`] and
 //! [`McpServers::Path`].
+//!
+//! Two exceptions to the initialize delivery: an `sdk-url` entry of
+//! `extra_args` (or one whose key starts with `sdk-url=`) sends the
+//! servers on `--mcp-config` whatever the delivery, and a custom transport
+//! with the delivery unset receives none in the initialize request.
 //!
 //! # Cargo features
 //!

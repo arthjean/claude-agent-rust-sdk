@@ -69,13 +69,19 @@
 //!   upstream forgets the error result on that line and raises the process
 //!   error (`[behavior.keep-alive-keeps-error-result]`);
 //! - with [`McpServersDelivery::Initialize`](crate::McpServersDelivery),
-//!   the default, the initialize request carries the MCP servers that are
-//!   not in-process, where upstream sends none there
-//!   (`[wire.mcp-servers-over-initialize-request]`). A response without
-//!   `mcp_servers_applied` fails the connect before any prompt, naming the
-//!   opt-out; `false` lets the session run with one warning; and a CLI that
-//!   exits on `--await-initialize` gets the same opt-out appended to its
-//!   process error. The TypeScript SDK draws the same lines.
+//!   what an unset delivery means for a CLI the SDK starts, the
+//!   initialize request carries the MCP servers that are not in-process,
+//!   where upstream sends none there
+//!   (`[wire.mcp-servers-over-initialize-request]`). A response whose
+//!   `mcp_servers_applied` is missing or not a boolean fails the connect
+//!   before any prompt, naming the opt-out; `false` lets the session run
+//!   with one warning; and a CLI that exits on `--await-initialize` gets
+//!   the same opt-out appended to its process error. Two exceptions send
+//!   no server in the request: an `sdk-url` entry of `extra_args` (or one
+//!   whose key starts with `sdk-url=`), which puts them on `--mcp-config`
+//!   whatever the delivery, as the TypeScript SDK 0.3.335 does, and a
+//!   custom transport with the delivery unset, which receives none, as a
+//!   Python custom transport does.
 //!
 //! Where it behaves as upstream, through other means:
 //!
@@ -129,6 +135,7 @@ use crate::prompt::{InputStream, stamp_user_message};
 use crate::resume::{ResumeDir, materialize_resume_session};
 use crate::session_store::SessionKey;
 use crate::transport::{SharedTransport, SubprocessTransport};
+use crate::types::options::Launch;
 use crate::types::{BoxFuture, ClaudeAgentOptions};
 
 /// The `tracing` target of the warning that `can_use_tool` is shadowed, the
@@ -816,9 +823,13 @@ impl ControlSession {
         transport: Option<SharedTransport>,
     ) -> Result<(Self, Inbox)> {
         let options = options.clone();
-        let config = SessionConfig::from_options(&options)?;
-        let transport =
-            transport.unwrap_or_else(|| SharedTransport::new(SubprocessTransport::new(options)));
+        let launch = match transport {
+            Some(_) => Launch::Application,
+            None => Launch::Session,
+        };
+        let config = SessionConfig::from_options(&options, launch)?;
+        let transport = transport
+            .unwrap_or_else(|| SharedTransport::new(SubprocessTransport::for_session(options)));
         Ok(Self::new(transport, config))
     }
 
@@ -926,7 +937,9 @@ impl ControlSession {
     ///
     /// A CLI that answers without `mcp_servers_applied` predates initialize
     /// delivery (2.1.261 to 2.1.325): the session would run without the
-    /// servers, so it is refused before any prompt. `false` means the CLI
+    /// servers, so it is refused before any prompt, and so is an answer
+    /// whose value is not a boolean, as the TypeScript SDK refuses it
+    /// (`typeof i!=="boolean"`). `false` means the CLI
     /// had loaded its servers before the request arrived, as when a wrapper
     /// starts it without `--await-initialize`: the session proceeds, with
     /// one warning. The TypeScript SDK draws the same line.
@@ -936,11 +949,7 @@ impl ControlSession {
             return Ok(());
         }
         match response.get("mcp_servers_applied") {
-            None | Some(Value::Null) => Err(Error::unsupported(format!(
-                "This Claude Code is too old to read MCP servers over stdin, which is how this \
-                 SDK sends them by default, so the session was ended and no prompt was sent. \
-                 {INITIALIZE_DELIVERY_HINT}"
-            ))),
+            Some(Value::Bool(true)) => Ok(()),
             Some(Value::Bool(false)) => {
                 tracing::warn!(
                     target: MCP_SERVERS_NOT_APPLIED_TARGET,
@@ -953,7 +962,11 @@ impl ControlSession {
                 );
                 Ok(())
             }
-            Some(_) => Ok(()),
+            None | Some(_) => Err(Error::unsupported(format!(
+                "This Claude Code is too old to read MCP servers over stdin, which is how this \
+                 SDK sends them by default, so the session was ended and no prompt was sent. \
+                 {INITIALIZE_DELIVERY_HINT}"
+            ))),
         }
     }
 

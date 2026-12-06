@@ -431,8 +431,10 @@ async fn client_options_reach_the_cli_process() {
         ],
     }));
     let cwd = tempfile::tempdir().unwrap();
+    let record = fake.directory.path().join("record.jsonl");
     let options = fake
         .options()
+        .env_var("FAKE_CLAUDE_RECORD", record.to_string_lossy())
         .cwd(cwd.path())
         .allowed_tools(["Read", "Write"])
         .system_prompt("Be helpful")
@@ -446,18 +448,26 @@ async fn client_options_reach_the_cli_process() {
 
     let init = init_data(&messages);
     let arguments: Vec<String> = serde_json::from_value(init["fake_args"].clone()).unwrap();
-    let value_of = |flag: &str| {
-        let position = arguments
-            .iter()
-            .position(|argument| argument == flag)
-            .unwrap_or_else(|| panic!("no {flag} in {arguments:?}"));
-        arguments[position + 1].clone()
-    };
     assert!(
         arguments.contains(&"--allowedTools=Read,Write".to_owned()),
         "{arguments:?}"
     );
-    assert_eq!(value_of("--system-prompt"), "Be helpful");
+    assert!(
+        !arguments
+            .iter()
+            .any(|argument| argument.starts_with("--system-prompt")),
+        "{arguments:?}"
+    );
+    let initialize = std::fs::read_to_string(&record)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|record| record["record"] == "stdin")
+        .unwrap();
+    assert_eq!(
+        initialize["frame"]["request"]["systemPrompt"],
+        json!(["Be helpful"])
+    );
     assert_eq!(
         init["fake_env"]["PWD"].as_str(),
         Some(cwd.path().to_str().unwrap())

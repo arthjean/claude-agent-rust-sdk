@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 use crate::mcp::McpBridges;
 use crate::mirror::TranscriptMirrorBatcher;
 use crate::sessions::projects_dir;
+use crate::types::options::Launch;
 use crate::types::{
     CanUseTool, ClaudeAgentOptions, HookCallback, HookEvent, HookFailureMode, HookMatcher,
     McpServerConfig, McpServers, Skills, SystemPrompt,
@@ -39,7 +40,7 @@ pub(crate) struct SessionConfig {
 }
 
 impl SessionConfig {
-    pub(crate) fn from_options(options: &ClaudeAgentOptions) -> Result<Self> {
+    pub(crate) fn from_options(options: &ClaudeAgentOptions, launch: Launch) -> Result<Self> {
         let mcp = McpBridges::from_servers(&options.mcp_servers)?;
         let hooks = register_hooks(options.hooks.as_ref());
         let has_hooks = options
@@ -48,14 +49,14 @@ impl SessionConfig {
             .is_some_and(|hooks| !hooks.is_empty());
         let initialize_mcp_servers = options
             .mcp_servers
-            .split(options.mcp_servers_delivery)
+            .split(options.mcp_delivery(launch))
             .initialize
             .keys()
             .map(|name| (*name).to_owned())
             .collect();
         Ok(Self {
             can_use_tool: options.can_use_tool.clone(),
-            initialize_request: initialize_request(options, hooks.config),
+            initialize_request: initialize_request(options, launch, hooks.config),
             initialize_mcp_servers,
             hook_callbacks: hooks.callbacks,
             blocks_on_failure: hooks.blocks_on_failure,
@@ -173,10 +174,13 @@ fn seconds(duration: Duration) -> Value {
     }
 }
 
-fn initialize_request(options: &ClaudeAgentOptions, hooks: Option<Value>) -> Value {
+fn initialize_request(options: &ClaudeAgentOptions, launch: Launch, hooks: Option<Value>) -> Value {
     let mut request = Map::new();
     request.insert("subtype".to_owned(), json!("initialize"));
     request.insert("hooks".to_owned(), hooks.unwrap_or(Value::Null));
+    if launch == Launch::Session {
+        insert_system_prompt(&mut request, options.system_prompt.as_ref());
+    }
     if let Some(agents) = options.agents.as_ref().filter(|agents| !agents.is_empty()) {
         request.insert("agents".to_owned(), json!(agents));
     }
@@ -199,12 +203,37 @@ fn initialize_request(options: &ClaudeAgentOptions, hooks: Option<Value>) -> Val
     }
     let servers = options
         .mcp_servers
-        .split(options.mcp_servers_delivery)
+        .split(options.mcp_delivery(launch))
         .initialize;
     if !servers.is_empty() {
         request.insert("mcpServers".to_owned(), json!(servers));
     }
     Value::Object(request)
+}
+
+/// Writes the system prompt as the TypeScript SDK 0.3.335 writes it: a
+/// text or a custom prompt as a one-item `systemPrompt` list (`[""]` when
+/// unset, as Python's `--system-prompt ""`), and the append text of a
+/// preset as `appendSystemPrompt`. A preset without append text and a
+/// prompt file add nothing: the file stays on `--system-prompt-file`.
+fn insert_system_prompt(request: &mut Map<String, Value>, system_prompt: Option<&SystemPrompt>) {
+    match system_prompt {
+        None => {
+            request.insert("systemPrompt".to_owned(), json!([""]));
+        }
+        Some(SystemPrompt::Text(text)) => {
+            request.insert("systemPrompt".to_owned(), json!([text]));
+        }
+        Some(SystemPrompt::Custom(custom)) => {
+            request.insert("systemPrompt".to_owned(), json!([custom.prompt]));
+        }
+        Some(SystemPrompt::Preset(preset)) => {
+            if let Some(append) = &preset.append {
+                request.insert("appendSystemPrompt".to_owned(), json!(append));
+            }
+        }
+        Some(SystemPrompt::File(_)) => {}
+    }
 }
 
 #[cfg(test)]

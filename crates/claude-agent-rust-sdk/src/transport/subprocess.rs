@@ -27,7 +27,8 @@ use super::{MessageStream, Transport};
 use crate::cli::{Platform, find_cli, reject_windows_batch_cli};
 use crate::error::{Error, Result};
 use crate::process::{self, Exit, ProcessHandle, wait_for_exit_code};
-use crate::types::{BoxFuture, ClaudeAgentOptions, StderrCallback};
+use crate::types::options::Launch;
+use crate::types::{BoxFuture, ClaudeAgentOptions, StderrCallback, SystemPrompt};
 
 /// Characters of a stderr line without a newline after which it is
 /// delivered anyway, when `max_buffer_size` is unset: upstream's default.
@@ -37,6 +38,10 @@ const STDOUT_CHUNK_SIZE: usize = 64 * 1024;
 const STDERR_CHUNK_SIZE: usize = 8 * 1024;
 const SKIP_VERSION_CHECK_VARIABLE: &str = "CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK";
 const VERBATIM_PROMPTS_MINIMUM_CLI_VERSION: (u64, u64, u64) = (2, 1, 248);
+/// The first Claude Code that reads the system prompt and its append text
+/// from the initialize request in the form the session sends them
+/// (`docs/validation/system-prompt-over-initialize.md`).
+const SYSTEM_PROMPT_OVER_INITIALIZE_MINIMUM_CLI_VERSION: (u64, u64, u64) = (2, 1, 110);
 const VERSION_COMPONENT_MAX_DIGITS: usize = 9;
 const CLOSE_BUDGET: Duration = Duration::from_secs(20);
 const WRITE_LOCK_LIMIT: Duration = Duration::from_secs(5);
@@ -108,6 +113,7 @@ type SharedClose = Shared<BoxFuture<'static, ()>>;
 /// process and [`read_messages`](Self::read_messages) hands out its output.
 pub struct SubprocessTransport {
     options: Arc<ClaudeAgentOptions>,
+    launch: Launch,
     skip_version_check: bool,
     connecting: tokio::sync::Mutex<()>,
     inner: Mutex<Arc<Inner>>,
@@ -171,12 +177,34 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl SubprocessTransport {
     /// Creates a transport for these options. Nothing is spawned until
     /// [`connect`](Self::connect).
+    ///
+    /// A transport the application builds is a custom transport, whose
+    /// session sends neither the system prompt nor, unless the delivery is
+    /// set, the MCP servers in the initialize request. So this transport
+    /// writes them on the command line, as the Python SDK does: the system
+    /// prompt on `--system-prompt` (or `--append-system-prompt`), and, with
+    /// [`ClaudeAgentOptions::mcp_servers_delivery`] unset, the servers of a
+    /// map on `--mcp-config` (see
+    /// [`McpServersDelivery`](crate::McpServersDelivery)). The transport a
+    /// session starts for itself sends both in the initialize request.
     #[must_use]
     pub fn new(options: ClaudeAgentOptions) -> Self {
+        Self::launched_by(options, Launch::Application)
+    }
+
+    /// Creates the transport a session uses when the application gave
+    /// none: its command line leaves out what the session sends in the
+    /// initialize request.
+    pub(crate) fn for_session(options: ClaudeAgentOptions) -> Self {
+        Self::launched_by(options, Launch::Session)
+    }
+
+    fn launched_by(options: ClaudeAgentOptions, launch: Launch) -> Self {
         let skip_version_check =
             std::env::var_os(SKIP_VERSION_CHECK_VARIABLE).is_some_and(|value| !value.is_empty());
         Self {
             options: Arc::new(options),
+            launch,
             skip_version_check,
             connecting: tokio::sync::Mutex::new(()),
             inner: Mutex::new(Inner::new()),
@@ -200,7 +228,7 @@ impl SubprocessTransport {
     /// inline settings to merge with the sandbox option are not a JSON
     /// object.
     pub fn command_arguments(&self) -> Result<Vec<OsString>> {
-        build_arguments(&self.options, Platform::current())
+        build_arguments(&self.options, Platform::current(), self.launch)
     }
 
     /// Identifier of the CLI process, once connected.
@@ -236,8 +264,10 @@ impl SubprocessTransport {
 
         let trace_context = active_trace_context();
         let options = Arc::clone(&self.options);
+        let launch = self.launch;
         let (cli_path, command) =
-            crate::blocking::run(move || prepare_command(&options, &trace_context)).await??;
+            crate::blocking::run(move || prepare_command(&options, launch, &trace_context))
+                .await??;
 
         let spawned = process::spawn(command, self.options.process_scope)
             .await
@@ -262,6 +292,8 @@ impl SubprocessTransport {
                         done: self.skip_version_check,
                         cli_path,
                         verbatim_prompts: self.options.verbatim_prompts,
+                        system_prompt_over_initialize: self.launch == Launch::Session
+                            && sends_system_prompt(self.options.system_prompt.as_ref()),
                     },
                 },
             )),
@@ -521,6 +553,7 @@ fn working_directory(options: &ClaudeAgentOptions) -> Option<&Path> {
 /// caller, where the OpenTelemetry context is current.
 fn prepare_command(
     options: &ClaudeAgentOptions,
+    launch: Launch,
     trace_context: &[(String, String)],
 ) -> Result<(PathBuf, Command)> {
     let cli_path = match &options.cli_path {
@@ -528,7 +561,7 @@ fn prepare_command(
         None => find_cli()?,
     };
     reject_windows_batch_cli(&cli_path, Platform::current())?;
-    let arguments = build_arguments(options, Platform::current())?;
+    let arguments = build_arguments(options, Platform::current(), launch)?;
     let environment = build_environment(
         options,
         std::env::vars_os(),
@@ -681,6 +714,22 @@ struct VersionCheck {
     done: bool,
     cli_path: PathBuf,
     verbatim_prompts: bool,
+    /// Whether the session sends a system prompt or an append text in the
+    /// initialize request, which an older CLI does not read.
+    system_prompt_over_initialize: bool,
+}
+
+/// Whether the session sends a system prompt or an append text in the
+/// initialize request of a CLI it starts. An unset prompt counts: the
+/// session sends `[""]`, the empty prompt Python asks for with
+/// `--system-prompt ""`, and a CLI that does not read it runs with its own
+/// default prompt instead.
+fn sends_system_prompt(system_prompt: Option<&SystemPrompt>) -> bool {
+    match system_prompt {
+        Some(SystemPrompt::Text(_) | SystemPrompt::Custom(_)) | None => true,
+        Some(SystemPrompt::Preset(preset)) => preset.append.is_some(),
+        Some(SystemPrompt::File(_)) => false,
+    }
 }
 
 impl VersionCheck {
@@ -714,6 +763,21 @@ impl VersionCheck {
                 "verbatim_prompts is enabled, but Claude Code version {reported} at {cli_path} \
                  ignores it: prompts will still have @path mentions expanded and slash commands \
                  dispatched. Claude Code {major}.{minor}.{patch} or later is required.",
+            );
+            tracing::warn!("{text}");
+            crate::warning::print_without_subscriber(&text);
+        }
+        if self.system_prompt_over_initialize
+            && version
+                .is_none_or(|version| version < SYSTEM_PROMPT_OVER_INITIALIZE_MINIMUM_CLI_VERSION)
+        {
+            let (major, minor, patch) = SYSTEM_PROMPT_OVER_INITIALIZE_MINIMUM_CLI_VERSION;
+            let reported = reported_version_text(reported);
+            let text = format!(
+                "The system prompt is sent in the initialize request, but Claude Code version \
+                 {reported} at {cli_path} predates {major}.{minor}.{patch}, the first version \
+                 that reads it there: the session may run with the default system prompt. \
+                 Claude Code {major}.{minor}.{patch} or later is required.",
             );
             tracing::warn!("{text}");
             crate::warning::print_without_subscriber(&text);
@@ -998,6 +1062,7 @@ mod tests {
                 done: true,
                 cli_path: PathBuf::from("/usr/bin/claude"),
                 verbatim_prompts: false,
+                system_prompt_over_initialize: false,
             },
         };
         read_output(Chunks::new(chunks), sender, context).await;
@@ -1047,6 +1112,7 @@ mod tests {
                 done: true,
                 cli_path: PathBuf::from("/usr/bin/claude"),
                 verbatim_prompts: false,
+                system_prompt_over_initialize: false,
             },
         };
         let first = json!({"type": "system", "subtype": "init"});

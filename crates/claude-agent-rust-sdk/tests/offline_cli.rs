@@ -111,6 +111,20 @@ async fn the_pinned_cli_answers_the_handshake_and_reports_its_version() {
     assert!(!init.tools.is_empty());
 }
 
+/// 200,000 characters: more than one argument may hold on Linux and more
+/// than a whole Windows command line, so it can only reach the CLI in the
+/// initialize request.
+#[tokio::test]
+#[ignore = "runs the real CLI, without the API; pass --ignored"]
+async fn the_pinned_cli_reads_a_system_prompt_too_long_for_the_command_line() {
+    let offline = Offline::new();
+    let prompt = "Answer briefly. ".repeat(12_500);
+    assert_eq!(prompt.len(), 200_000);
+    let (info, init) = handshake(offline.options().system_prompt(prompt).build().unwrap()).await;
+    assert!(info["commands"].is_array(), "{info}");
+    assert_eq!(init.claude_code_version, CLI_VERSION);
+}
+
 #[tokio::test]
 #[ignore = "runs the real CLI, without the API; pass --ignored"]
 async fn options_reach_the_pinned_cli_as_its_init_message_reports_them() {

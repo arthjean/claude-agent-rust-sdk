@@ -304,36 +304,28 @@ typescript = '"5"'
 category = "deliberate"
 reason = "Rust types the budget as `f64`, so a whole-dollar amount is written as a float, where Python writes the `int` it was given with str(). The CLI parses both to the same number."
 
-[wire.stdio-server-type-key]
-case = "every-cli-option"
-location = "arg --mcp-config /mcpServers/local/type"
-python = '"stdio"'
-typescript = '"stdio"'
-category = "deliberate"
-reason = "Python passes the server dictionary as the caller wrote it; the typed Rust config never writes the type of a stdio server, which the CLI reads as stdio when missing. Documented in the module docs of src/types/config.rs."
-
 [wire.mcp-servers-over-initialize-flag]
 case = "mcp-servers-over-initialize"
 location = "arg --await-initialize"
 rust = 'true'
 typescript = 'true'
 category = "deliberate"
-reason = "The flag makes the CLI wait for the initialize request before it loads its MCP servers, so it reads those the request carries. The Rust default (McpServersDelivery::Initialize) follows the TypeScript SDK, which made the initialize request its default delivery in 0.3.333: the arguments of a process can be read by the other users of the machine, and a server's env or headers often hold secrets. Python always passes every server on the command line (subprocess_cli.py:616-641). In-process servers, a JSON text, and a path stay on --mcp-config; McpServersDelivery::Argv restores the Python command line. Needs CLI 2.1.326 or newer (docs/validation/mcp-servers-over-initialize.md)."
+reason = "The flag makes the CLI wait for the initialize request before it loads its MCP servers, so it reads those the request carries. Rule R3(c): the Rust default for a CLI the SDK starts (McpServersDelivery::Initialize) follows the TypeScript SDK, which made the initialize request its default delivery in 0.3.333 and gives the reason at sdk.d.ts:2138-2140: the arguments of a process can be read by the other users of the machine, and a server's env or headers often hold secrets, so they stay off the command line. Python always passes every server on the command line (subprocess_cli.py:616-641). In-process servers, a JSON text, and a path stay on --mcp-config; McpServersDelivery::Argv, or an sdk-url entry of extra_args, restores the Python command line. Needs CLI 2.1.326 or newer (docs/validation/mcp-servers-over-initialize.md)."
 
 [wire.mcp-servers-over-initialize-argv]
 case = "mcp-servers-over-initialize"
 location = "arg --mcp-config"
 python = '{"mcpServers":{"local":{"type":"stdio","command":"node","args":["server.js"],"env":{"TOKEN":"secret-env-value"}},"remote":{"type":"http","url":"https://example.invalid/mcp","headers":{"Authorization":"Bearer secret-header-value"}}}}'
 category = "deliberate"
-reason = "With no in-process server, nothing is left for --mcp-config, so the secrets of both servers stay off the command line. The Rust default (McpServersDelivery::Initialize) follows the TypeScript SDK, which made the initialize request its default delivery in 0.3.333: the arguments of a process can be read by the other users of the machine, and a server's env or headers often hold secrets. Python always passes every server on the command line (subprocess_cli.py:616-641). In-process servers, a JSON text, and a path stay on --mcp-config; McpServersDelivery::Argv restores the Python command line. Needs CLI 2.1.326 or newer (docs/validation/mcp-servers-over-initialize.md)."
+reason = "With no in-process server, nothing is left for --mcp-config, so the secrets of both servers stay off the command line. Rule R3(c): the Rust default for a CLI the SDK starts (McpServersDelivery::Initialize) follows the TypeScript SDK, which made the initialize request its default delivery in 0.3.333 and gives the reason at sdk.d.ts:2138-2140: the arguments of a process can be read by the other users of the machine, and a server's env or headers often hold secrets, so they stay off the command line. Python always passes every server on the command line (subprocess_cli.py:616-641). In-process servers, a JSON text, and a path stay on --mcp-config; McpServersDelivery::Argv, or an sdk-url entry of extra_args, restores the Python command line. Needs CLI 2.1.326 or newer (docs/validation/mcp-servers-over-initialize.md)."
 
 [wire.mcp-servers-over-initialize-request]
 case = "mcp-servers-over-initialize"
 location = "frame control_request:initialize /request/mcpServers"
-rust = '{"local":{"command":"node","args":["server.js"],"env":{"TOKEN":"secret-env-value"}},"remote":{"type":"http","url":"https://example.invalid/mcp","headers":{"Authorization":"Bearer secret-header-value"}}}'
+rust = '{"local":{"type":"stdio","command":"node","args":["server.js"],"env":{"TOKEN":"secret-env-value"}},"remote":{"type":"http","url":"https://example.invalid/mcp","headers":{"Authorization":"Bearer secret-header-value"}}}'
 typescript = '{"local":{"type":"stdio","command":"node","args":["server.js"],"env":{"TOKEN":"secret-env-value"}},"remote":{"type":"http","url":"https://example.invalid/mcp","headers":{"Authorization":"Bearer secret-header-value"}}}'
 category = "deliberate"
-reason = "The servers travel over stdin, each written as --mcp-config would write it (so a stdio server has no type key, as [wire.stdio-server-type-key] records). The Rust default (McpServersDelivery::Initialize) follows the TypeScript SDK, which made the initialize request its default delivery in 0.3.333: the arguments of a process can be read by the other users of the machine, and a server's env or headers often hold secrets. Python always passes every server on the command line (subprocess_cli.py:616-641). In-process servers, a JSON text, and a path stay on --mcp-config; McpServersDelivery::Argv restores the Python command line. Needs CLI 2.1.326 or newer (docs/validation/mcp-servers-over-initialize.md)."
+reason = "The servers travel over stdin, each written as --mcp-config would write it, a stdio server keeping the type key the caller wrote. Rule R3(c): the Rust default for a CLI the SDK starts (McpServersDelivery::Initialize) follows the TypeScript SDK, which made the initialize request its default delivery in 0.3.333 and gives the reason at sdk.d.ts:2138-2140: the arguments of a process can be read by the other users of the machine, and a server's env or headers often hold secrets, so they stay off the command line. Python always passes every server on the command line (subprocess_cli.py:616-641). In-process servers, a JSON text, and a path stay on --mcp-config; McpServersDelivery::Argv, or an sdk-url entry of extra_args, restores the Python command line. Needs CLI 2.1.326 or newer (docs/validation/mcp-servers-over-initialize.md)."
 
 [wire.validation-message-quotes]
 case = "mcp-tools-call"
@@ -481,6 +473,16 @@ anchor = 'response.get("error", "Unknown error")'
 category = "deliberate"
 reason = "`None` and a Python `repr` are artifacts of the interpreter, not text the CLI sent; the JSON text keeps what it sent readable."
 test = "crates/claude-agent-rust-sdk/tests/control_protocol.rs::error_responses_fail_the_request_with_the_text_of_the_cli"
+
+[behavior.mcp-servers-not-handed-on]
+summary = "The MCP servers of a map, for the Claude Code processes the CLI starts, such as a background session"
+python = "Every server is on the command line, in `--mcp-config`, so the processes the CLI starts receive them too."
+rust = "With the initialize delivery a CLI the SDK starts uses by default, the stdio, SSE and HTTP servers travel in the initialize request, which CLI 2.1.335 does not hand on to the Claude Code processes it starts; `McpServersDelivery::Argv` hands them on, as the rustdoc of `McpServersDelivery` states."
+ref = "src/claude_agent_sdk/_internal/transport/subprocess_cli.py:633-637"
+anchor = 'json.dumps({"mcpServers": servers_for_cli})'
+category = "deliberate"
+reason = "Rule R3(c): the TypeScript SDK 0.3.335 keeps the servers' env and headers off the command line, which other local users can read, and documents the cost as accepted (sdk.d.ts:2145-2146); CLI 2.1.335 names it in the schema text of the initialize mcpServers: \"one difference is that a Claude Code process this one starts is not handed them\"."
+test = "crates/claude-agent-rust-sdk/tests/mcp_delivery.rs::query_writes_the_initialize_request_first_and_keeps_the_secret_off_argv"
 
 [behavior.keep-alive-keeps-error-result]
 summary = "A `keep_alive` line the CLI writes after an error result"
@@ -1426,72 +1428,72 @@ category = "typescript-differs"
 reason = "TypeScript writes `request_id` before `type` in its control requests (sdk.mjs `let s={request_id:o,type:\"control_request\",request:e`); Python and Rust write `type` first. The CLI reads the frame by key; row CT24 (R3d) keeps Python's order. TypeScript's random id itself is normalized (parity/README.md, Normalization)."
 rows = ["CT24"]
 
-[wire.ts-system-prompt-in-initialize-system-prompt]
+[wire.system-prompt-over-initialize-flag]
 case = "*"
 location = "arg --system-prompt"
 python = '""'
-rust = '""'
-category = "typescript-differs"
-reason = "TypeScript sends the system prompt in the initialize request as `systemPrompt: [text]` (an empty text when none is set) and never as --system-prompt; Python and Rust pass --system-prompt. Row TR3 (R3b) is a gap: US-117 moves Rust to the initialize request and rewrites this entry."
+category = "rust-more-robust"
+reason = "Rule R3(b): Python passes the system prompt on the command line, where a prompt longer than one argument may hold on Linux (128 KiB) or than a whole Windows command line (32,767 characters) fails the spawn; the TypeScript SDK 0.3.335 sends it in the initialize request (sdk.mjs `systemPrompt:typeof this.initConfig?.systemPrompt===\"string\"`, a one-item list, `[\"\"]` when unset, and the append text of a preset as `appendSystemPrompt`) and never on the command line, so Rust does too for a CLI it starts. Needs CLI 2.1.110 or newer (docs/validation/system-prompt-over-initialize.md); a SubprocessTransport the application builds keeps Python's flags."
 rows = ["TR3"]
 
-[wire.ts-system-prompt-in-initialize-initialize-request-systemprompt]
+[wire.system-prompt-over-initialize-request]
 case = "*"
 location = "frame control_request:initialize /request/systemPrompt"
+rust = '[""]'
 typescript = '[""]'
-category = "typescript-differs"
-reason = "TypeScript sends the system prompt in the initialize request as `systemPrompt: [text]` (an empty text when none is set) and never as --system-prompt; Python and Rust pass --system-prompt. Row TR3 (R3b) is a gap: US-117 moves Rust to the initialize request and rewrites this entry."
+category = "rust-more-robust"
+reason = "Rule R3(b): Python passes the system prompt on the command line, where a prompt longer than one argument may hold on Linux (128 KiB) or than a whole Windows command line (32,767 characters) fails the spawn; the TypeScript SDK 0.3.335 sends it in the initialize request (sdk.mjs `systemPrompt:typeof this.initConfig?.systemPrompt===\"string\"`, a one-item list, `[\"\"]` when unset, and the append text of a preset as `appendSystemPrompt`) and never on the command line, so Rust does too for a CLI it starts. Needs CLI 2.1.110 or newer (docs/validation/system-prompt-over-initialize.md); a SubprocessTransport the application builds keeps Python's flags."
 rows = ["TR3"]
 
-[wire.ts-system-prompt-in-initialize-system-prompt-2]
+[wire.system-prompt-over-initialize-flag-every-option]
 case = "every-cli-option"
 location = "arg --system-prompt"
 python = '"You are terse."'
-rust = '"You are terse."'
-category = "typescript-differs"
-reason = "TypeScript sends the system prompt in the initialize request as `systemPrompt: [text]` (an empty text when none is set) and never as --system-prompt; Python and Rust pass --system-prompt. Row TR3 (R3b) is a gap: US-117 moves Rust to the initialize request and rewrites this entry."
+category = "rust-more-robust"
+reason = "Rule R3(b): Python passes the system prompt on the command line, where a prompt longer than one argument may hold on Linux (128 KiB) or than a whole Windows command line (32,767 characters) fails the spawn; the TypeScript SDK 0.3.335 sends it in the initialize request (sdk.mjs `systemPrompt:typeof this.initConfig?.systemPrompt===\"string\"`, a one-item list, `[\"\"]` when unset, and the append text of a preset as `appendSystemPrompt`) and never on the command line, so Rust does too for a CLI it starts. Needs CLI 2.1.110 or newer (docs/validation/system-prompt-over-initialize.md); a SubprocessTransport the application builds keeps Python's flags."
 rows = ["TR3"]
 
-[wire.ts-system-prompt-in-initialize-initialize-request-systemprompt-2]
+[wire.system-prompt-over-initialize-request-every-option]
 case = "every-cli-option"
 location = "frame control_request:initialize /request/systemPrompt"
+rust = '["You are terse."]'
 typescript = '["You are terse."]'
-category = "typescript-differs"
-reason = "TypeScript sends the system prompt in the initialize request as `systemPrompt: [text]` (an empty text when none is set) and never as --system-prompt; Python and Rust pass --system-prompt. Row TR3 (R3b) is a gap: US-117 moves Rust to the initialize request and rewrites this entry."
+category = "rust-more-robust"
+reason = "Rule R3(b): Python passes the system prompt on the command line, where a prompt longer than one argument may hold on Linux (128 KiB) or than a whole Windows command line (32,767 characters) fails the spawn; the TypeScript SDK 0.3.335 sends it in the initialize request (sdk.mjs `systemPrompt:typeof this.initConfig?.systemPrompt===\"string\"`, a one-item list, `[\"\"]` when unset, and the append text of a preset as `appendSystemPrompt`) and never on the command line, so Rust does too for a CLI it starts. Needs CLI 2.1.110 or newer (docs/validation/system-prompt-over-initialize.md); a SubprocessTransport the application builds keeps Python's flags."
 rows = ["TR3"]
 
-[wire.ts-system-prompt-in-initialize-system-prompt-3]
+[wire.system-prompt-over-initialize-flag-custom]
 case = "system-prompt-custom"
 location = "arg --system-prompt"
 python = '"You are a calculator."'
-rust = '"You are a calculator."'
-category = "typescript-differs"
-reason = "TypeScript sends the system prompt in the initialize request as `systemPrompt: [text]` (an empty text when none is set) and never as --system-prompt; Python and Rust pass --system-prompt. Row TR3 (R3b) is a gap: US-117 moves Rust to the initialize request and rewrites this entry."
+category = "rust-more-robust"
+reason = "Rule R3(b): Python passes the system prompt on the command line, where a prompt longer than one argument may hold on Linux (128 KiB) or than a whole Windows command line (32,767 characters) fails the spawn; the TypeScript SDK 0.3.335 sends it in the initialize request (sdk.mjs `systemPrompt:typeof this.initConfig?.systemPrompt===\"string\"`, a one-item list, `[\"\"]` when unset, and the append text of a preset as `appendSystemPrompt`) and never on the command line, so Rust does too for a CLI it starts. Needs CLI 2.1.110 or newer (docs/validation/system-prompt-over-initialize.md); a SubprocessTransport the application builds keeps Python's flags."
 rows = ["TR3"]
 
-[wire.ts-system-prompt-in-initialize-initialize-request-systemprompt-3]
+[wire.system-prompt-over-initialize-request-custom]
 case = "system-prompt-custom"
 location = "frame control_request:initialize /request/systemPrompt"
+rust = '["You are a calculator."]'
 typescript = '["You are a calculator."]'
-category = "typescript-differs"
-reason = "TypeScript sends the system prompt in the initialize request as `systemPrompt: [text]` (an empty text when none is set) and never as --system-prompt; Python and Rust pass --system-prompt. Row TR3 (R3b) is a gap: US-117 moves Rust to the initialize request and rewrites this entry."
+category = "rust-more-robust"
+reason = "Rule R3(b): Python passes the system prompt on the command line, where a prompt longer than one argument may hold on Linux (128 KiB) or than a whole Windows command line (32,767 characters) fails the spawn; the TypeScript SDK 0.3.335 sends it in the initialize request (sdk.mjs `systemPrompt:typeof this.initConfig?.systemPrompt===\"string\"`, a one-item list, `[\"\"]` when unset, and the append text of a preset as `appendSystemPrompt`) and never on the command line, so Rust does too for a CLI it starts. Needs CLI 2.1.110 or newer (docs/validation/system-prompt-over-initialize.md); a SubprocessTransport the application builds keeps Python's flags."
 rows = ["TR3"]
 
-[wire.ts-append-in-initialize-append-system-prompt]
+[wire.append-system-prompt-over-initialize-flag]
 case = "system-prompt-preset"
 location = "arg --append-system-prompt"
 python = '"Answer in French."'
-rust = '"Answer in French."'
-category = "typescript-differs"
-reason = "TypeScript sends a preset's append text in the initialize request as `appendSystemPrompt`; Python and Rust pass --append-system-prompt. Row TR3 (R3b) is a gap: US-117 moves Rust to the initialize request and rewrites this entry."
+category = "rust-more-robust"
+reason = "Rule R3(b): Python passes the system prompt on the command line, where a prompt longer than one argument may hold on Linux (128 KiB) or than a whole Windows command line (32,767 characters) fails the spawn; the TypeScript SDK 0.3.335 sends it in the initialize request (sdk.mjs `systemPrompt:typeof this.initConfig?.systemPrompt===\"string\"`, a one-item list, `[\"\"]` when unset, and the append text of a preset as `appendSystemPrompt`) and never on the command line, so Rust does too for a CLI it starts. Needs CLI 2.1.110 or newer (docs/validation/system-prompt-over-initialize.md); a SubprocessTransport the application builds keeps Python's flags."
 rows = ["TR3"]
 
-[wire.ts-append-in-initialize-initialize-request-appendsystemprompt]
+[wire.append-system-prompt-over-initialize-request]
 case = "system-prompt-preset"
 location = "frame control_request:initialize /request/appendSystemPrompt"
+rust = '"Answer in French."'
 typescript = '"Answer in French."'
-category = "typescript-differs"
-reason = "TypeScript sends a preset's append text in the initialize request as `appendSystemPrompt`; Python and Rust pass --append-system-prompt. Row TR3 (R3b) is a gap: US-117 moves Rust to the initialize request and rewrites this entry."
+category = "rust-more-robust"
+reason = "Rule R3(b): Python passes the system prompt on the command line, where a prompt longer than one argument may hold on Linux (128 KiB) or than a whole Windows command line (32,767 characters) fails the spawn; the TypeScript SDK 0.3.335 sends it in the initialize request (sdk.mjs `systemPrompt:typeof this.initConfig?.systemPrompt===\"string\"`, a one-item list, `[\"\"]` when unset, and the append text of a preset as `appendSystemPrompt`) and never on the command line, so Rust does too for a CLI it starts. Needs CLI 2.1.110 or newer (docs/validation/system-prompt-over-initialize.md); a SubprocessTransport the application builds keeps Python's flags."
 rows = ["TR3"]
 
 [wire.ts-json-schema-in-initialize-initialize-request-jsonschema]
@@ -1563,16 +1565,6 @@ rust = 'null'
 category = "typescript-differs"
 reason = "A hook matcher without a matcher: Python and Rust send `matcher: null`, TypeScript, whose `matcher?: string` cannot hold null, leaves the key out. The CLI reads both alike. Row D16 (R4) leaves the form out of the score."
 rows = ["D16"]
-
-[wire.ts-initialize-key-order-initialize-request-key-order]
-case = "system-prompt-preset"
-location = "frame control_request:initialize /request (key order)"
-python = '["subtype","excludeDynamicSections","systemPromptSnapshot"]'
-rust = '["subtype","excludeDynamicSections","systemPromptSnapshot"]'
-typescript = '["subtype","systemPromptSnapshot","excludeDynamicSections"]'
-category = "typescript-differs"
-reason = "TypeScript writes `systemPromptSnapshot` before `excludeDynamicSections` in the initialize request, Python and Rust the other way round. The CLI reads the request by key. Row D17 (R4) leaves the order out of the score."
-rows = ["D17"]
 
 [wire.ts-user-content-blocks-frame-user-message-content]
 case = "*"
@@ -1729,14 +1721,6 @@ typescript = '"unsupported_request"'
 category = "typescript-differs"
 reason = "TypeScript adds `error_code: \"unsupported_request\"` to its error answer to an unknown control subtype; Python and Rust send the error alone. Row CT50 (R3d) keeps Python's answer."
 rows = ["CT50"]
-
-[wire.ts-stdio-type-in-initialize-initialize-request-mcpservers-local-type]
-case = "mcp-servers-over-initialize"
-location = "frame control_request:initialize /request/mcpServers/local/type"
-typescript = '"stdio"'
-category = "typescript-differs"
-reason = "A stdio server sent in the initialize request: TypeScript keeps `type: \"stdio\"`, Rust leaves it out, and Python, which has no such delivery, sends nothing there. Row CT23 (R2) is a gap: US-116 makes Rust keep the type and rewrites this entry."
-rows = ["CT23"]
 
 [wire.ts-sdk-servers-in-initialize-mcp-config]
 case = "*"

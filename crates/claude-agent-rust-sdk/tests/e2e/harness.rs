@@ -140,11 +140,20 @@ async fn a_cli_older_than_2_0_0_logs_a_warning_when_a_session_starts() {
     client.disconnect().await.unwrap();
 
     assert!(response.iter().all(Result::is_ok), "{response:?}");
-    let messages = warnings.about_the_cli_version();
-    assert_eq!(messages.len(), 1, "{messages:?}");
-    assert!(messages[0].contains("too old to report its version"));
+    let all = warnings.about_the_cli_version();
+    let (messages, others): (Vec<_>, Vec<_>) = all
+        .iter()
+        .partition(|message| message.contains("too old to report its version"));
+    assert_eq!(messages.len(), 1, "{all:?}");
     assert!(messages[0].contains(&format!(
         "Minimum required version is {MINIMUM_CLI_VERSION}"
     )));
     assert_eq!(MINIMUM_CLI_VERSION, "2.0.0");
+    // The other one: the unset system prompt travels in the initialize
+    // request as `[""]`, which a CLI of unknown version may not read.
+    assert_eq!(others.len(), 1, "{all:?}");
+    assert!(
+        others[0].contains("The system prompt is sent in the initialize request"),
+        "{all:?}"
+    );
 }

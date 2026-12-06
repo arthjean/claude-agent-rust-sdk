@@ -687,7 +687,7 @@ mod tests {
     use super::build;
     use crate::Failure;
 
-    fn delivery(case: &str) -> Result<McpServersDelivery, Failure> {
+    fn delivery(case: &str) -> Result<Option<McpServersDelivery>, Failure> {
         build(case, PathBuf::from("claude")).map(|options| options.mcp_servers_delivery)
     }
 
@@ -695,7 +695,7 @@ mod tests {
     fn a_case_without_a_delivery_sends_mcp_servers_on_the_command_line_as_python_does() {
         assert!(matches!(
             delivery(r#"{"options": {}}"#),
-            Ok(McpServersDelivery::Argv)
+            Ok(Some(McpServersDelivery::Argv))
         ));
     }
 
@@ -704,10 +704,10 @@ mod tests {
         let initialize = r#"{"mcp_servers_delivery": "initialize", "options": {}}"#;
         assert!(matches!(
             delivery(initialize),
-            Ok(McpServersDelivery::Initialize)
+            Ok(Some(McpServersDelivery::Initialize))
         ));
         let argv = r#"{"mcp_servers_delivery": "argv", "options": {}}"#;
-        assert!(matches!(delivery(argv), Ok(McpServersDelivery::Argv)));
+        assert!(matches!(delivery(argv), Ok(Some(McpServersDelivery::Argv))));
     }
 
     #[test]

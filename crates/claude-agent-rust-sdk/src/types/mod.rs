@@ -10,7 +10,7 @@ mod config;
 mod content;
 mod hook;
 mod message;
-mod options;
+pub(crate) mod options;
 mod permission;
 mod redact;
 mod status;

@@ -31,14 +31,23 @@ pub struct ClaudeAgentOptions {
     pub tools: Option<Tools>,
     /// Tool names that run without asking for permission.
     pub allowed_tools: Vec<String>,
-    /// System prompt configuration.
+    /// System prompt configuration. A CLI the session starts receives the
+    /// prompt and the append text of a preset in the initialize request,
+    /// which needs Claude Code 2.1.110 or newer (an older one gets a
+    /// warning), and a prompt file on `--system-prompt-file`. A
+    /// [`SubprocessTransport`](crate::SubprocessTransport) the application
+    /// builds writes them on its command line, as the Python SDK does, and
+    /// another custom transport receives none of them.
     pub system_prompt: Option<SystemPrompt>,
     /// MCP server configurations.
     pub mcp_servers: McpServers,
-    /// How the servers of an [`McpServers::Map`] reach the CLI: in the
-    /// initialize request by default, which needs Claude Code 2.1.326 or
-    /// newer, or on the command line.
-    pub mcp_servers_delivery: McpServersDelivery,
+    /// How the servers of an [`McpServers::Map`] reach the CLI. Unset by
+    /// default, which a CLI the SDK starts reads as
+    /// [`McpServersDelivery::Initialize`] (Claude Code 2.1.326 or newer)
+    /// and a custom transport as no server in the initialize request; see
+    /// [`McpServersDelivery`] for both, and for the `sdk-url` entry of
+    /// `extra_args`, which puts them on the command line whatever is set.
+    pub mcp_servers_delivery: Option<McpServersDelivery>,
     /// Which processes the crate supervises: the CLI alone by default, as
     /// the Python and TypeScript SDKs do, or its whole process tree; see
     /// [`ProcessScope`].
@@ -330,7 +339,7 @@ impl Default for ClaudeAgentOptions {
             allowed_tools: Vec::new(),
             system_prompt: None,
             mcp_servers: McpServers::default(),
-            mcp_servers_delivery: McpServersDelivery::default(),
+            mcp_servers_delivery: None,
             process_scope: ProcessScope::default(),
             strict_mcp_config: false,
             permission_mode: None,
@@ -432,6 +441,47 @@ impl ClaudeAgentOptions {
         check_can_use_tool(self)?;
         Ok(self.clone())
     }
+
+    /// The delivery the servers of a map take. An `sdk-url` entry of
+    /// `extra_args`, or one whose key starts with `sdk-url=`, sends them on
+    /// the command line whatever the option says, as the TypeScript SDK
+    /// does. An unset option reads as [`McpServersDelivery::Initialize`]
+    /// for a CLI the session starts, and as [`McpServersDelivery::Argv`]
+    /// over a transport the application gave, whose session then sends no
+    /// server in the initialize request, as a Python custom transport
+    /// receives none.
+    pub(crate) fn mcp_delivery(&self, launch: Launch) -> McpServersDelivery {
+        let sdk_url = self
+            .extra_args
+            .keys()
+            .any(|key| key == "sdk-url" || key.starts_with("sdk-url="));
+        if sdk_url {
+            return McpServersDelivery::Argv;
+        }
+        self.mcp_servers_delivery.unwrap_or(match launch {
+            Launch::Session => McpServersDelivery::Initialize,
+            Launch::Application => McpServersDelivery::Argv,
+        })
+    }
+}
+
+/// Who starts the CLI, which decides where the options that are not
+/// command-line flags in Python travel.
+///
+/// A CLI the session starts gets them as the TypeScript SDK 0.3.335 sends
+/// them: the MCP servers of a map (unless the delivery says otherwise) and
+/// the system prompt in the initialize request. A transport the
+/// application gave, a [`SubprocessTransport`](crate::SubprocessTransport)
+/// it built included, is a custom transport, served as Python serves one:
+/// its session sends neither in the initialize request (MCP servers only
+/// when the delivery is set), and a `SubprocessTransport` writes both on
+/// its command line, as Python's does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Launch {
+    /// The session starts the CLI itself.
+    Session,
+    /// The application gave the transport.
+    Application,
 }
 
 fn whole_tool_allowed(entry: &str) -> Option<&str> {
@@ -574,7 +624,7 @@ impl ClaudeAgentOptionsBuilder {
         /// Sets the MCP servers.
         flag mcp_servers: McpServers;
         /// Sets how the servers of an [`McpServers::Map`] reach the CLI.
-        flag mcp_servers_delivery: McpServersDelivery;
+        some mcp_servers_delivery: McpServersDelivery;
         /// Sets which processes the crate supervises; see [`ProcessScope`].
         flag process_scope: ProcessScope;
         /// Uses only the MCP servers given in the options.

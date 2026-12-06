@@ -73,8 +73,29 @@ as the TypeScript SDK does since 0.3.333. This default,
 `McpServersDelivery::Initialize`, needs Claude Code 2.1.326 or newer; an older
 CLI fails the connection with an error that names the opt-out.
 `.mcp_servers_delivery(McpServersDelivery::Argv)` sends the command line Python
-sends. In-process servers stay on `--mcp-config` either way, and a JSON string
-or a file path (`McpServers::Json`, `McpServers::Path`) is passed as is.
+sends, and is needed when the Claude Code processes the CLI starts, such as a
+background session, must see the servers: Claude Code does not hand those of
+the initialize request on to them. In-process servers stay on `--mcp-config`
+either way, and a JSON string or a file path (`McpServers::Json`,
+`McpServers::Path`) is passed as is. Two exceptions to the initialize delivery:
+an `extra_args` entry `sdk-url` (or one whose key starts with `sdk-url=`) sends
+the servers on `--mcp-config` whatever the delivery, as the TypeScript SDK
+does, and a custom transport (`query_with_transport`,
+`ClaudeSdkClient::with_transport`, a `SubprocessTransport` you build) with the
+delivery unset receives none in the initialize request, as a Python custom
+transport receives none; a `SubprocessTransport` you build then writes them on
+`--mcp-config`, as Python's does. `ClaudeAgentOptions::mcp_servers_delivery` is
+an `Option`, unset by default.
+
+The system prompt travels differently too. Python passes it on the command line
+(`--system-prompt`, `""` when unset, or `--append-system-prompt` for a preset).
+For a CLI it starts, the crate sends it in the initialize request instead
+(`systemPrompt`, `appendSystemPrompt`), as the TypeScript SDK does, so a prompt
+longer than the command-line limits of Linux and Windows still starts the CLI.
+This needs Claude Code 2.1.110 or newer, and an older one gets a warning
+([`validation/system-prompt-over-initialize.md`](validation/system-prompt-over-initialize.md)).
+`SystemPrompt::File` keeps `--system-prompt-file`, and a `SubprocessTransport`
+you build writes the prompt on its command line, as Python does.
 
 The crate labels its sessions `CLAUDE_CODE_ENTRYPOINT=sdk-cli`, where Python
 sends `sdk-py`. `sdk-cli` is the label the CLI gives itself when it runs under

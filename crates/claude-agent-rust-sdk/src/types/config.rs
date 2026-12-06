@@ -1,11 +1,10 @@
 //! Configuration values accepted by the options.
 //!
-//! These types differ from upstream in one deliberate way:
-//!
-//! - A stdio MCP server is written to `--mcp-config` without a `type` key.
-//!   The Python SDK passes the dictionary as the caller wrote it, so it
-//!   writes `"type": "stdio"` only when the caller did; the CLI reads a
-//!   missing type as stdio, so both forms start the same server.
+//! A stdio MCP server is written with a `type` key only when the caller
+//! gave one, in the `extra` of [`McpStdioServerConfig`] (as a
+//! configuration read from JSON holding `"type": "stdio"` does), and then
+//! first, as the Python SDK passes the dictionary the caller wrote. The
+//! CLI reads a missing type as stdio, so both forms start the same server.
 
 use std::fmt;
 use std::future::Future;
@@ -437,8 +436,9 @@ impl AgentDefinition {
 
 /// MCP server launched as a child process speaking over stdio.
 ///
-/// It is written to the CLI without a `type` key, which the CLI reads as
-/// stdio.
+/// It is written to the CLI with a `type` key only when `extra` holds one,
+/// as a configuration read from JSON with `"type": "stdio"` does; the key
+/// then comes first. Without it the CLI reads the server as stdio.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct McpStdioServerConfig {
@@ -678,6 +678,9 @@ impl Serialize for McpServerConfig {
         let mut map = serializer.serialize_map(None)?;
         match self {
             Self::Stdio(config) => {
+                if let Some(type_name) = config.extra.get("type") {
+                    map.serialize_entry("type", type_name)?;
+                }
                 map.serialize_entry("command", &config.command)?;
                 if let Some(args) = &config.args {
                     map.serialize_entry("args", args)?;
@@ -737,21 +740,43 @@ pub enum McpServers {
 
 /// How the servers of an [`McpServers::Map`] reach the CLI.
 ///
-/// A server's configuration often holds secrets, in the `env` of a stdio
-/// server or the `headers` of a remote one, and the arguments of a process
-/// can be read by the other users of the machine. With
-/// [`Initialize`](Self::Initialize) the configurations travel over the
-/// CLI's standard input instead.
+/// [`ClaudeAgentOptions::mcp_servers_delivery`](crate::ClaudeAgentOptions::mcp_servers_delivery)
+/// is unset by default, and a CLI the SDK starts reads it as
+/// [`Initialize`](Self::Initialize), as the TypeScript SDK does since
+/// 0.3.333. The reason is the one `sdk.d.ts` gives for that default
+/// (rule R3(c) of the parity rule): a server's configuration often holds
+/// secrets, in the `env` of a stdio server or the `headers` of a remote
+/// one, and the arguments of a process can be read by the other users of
+/// the machine, so the configurations travel over the CLI's standard
+/// input instead (`[wire.mcp-servers-over-initialize-*]` in
+/// `parity/differences.toml`). The Python SDK has no such option and
+/// always uses the command line.
+///
+/// Two exceptions to the initialize delivery:
+///
+/// - an `sdk-url` entry of `extra_args`, or one whose key starts with
+///   `sdk-url=`, sends the servers on `--mcp-config` whatever the delivery,
+///   without `--await-initialize`, as the TypeScript SDK does;
+/// - a custom transport ([`query_with_transport`](crate::query_with_transport),
+///   [`ClaudeSdkClient::with_transport`](crate::ClaudeSdkClient::with_transport))
+///   with the delivery unset receives no server in the initialize request,
+///   as a Python custom transport receives none, and its session runs
+///   whatever the CLI answers. A [`SubprocessTransport`](crate::SubprocessTransport)
+///   the application builds is such a transport: with the delivery unset
+///   it writes the servers on `--mcp-config`, as Python's does. Set
+///   [`Initialize`](Self::Initialize) to send them in the initialize
+///   request over either.
+///
+/// Claude Code does not hand the servers of the initialize request on to
+/// the Claude Code processes it starts, such as a background session: the
+/// CLI 2.1.335 calls that the "one difference" from `--mcp-config`, and the
+/// TypeScript SDK documents it as accepted. Use [`Argv`](Self::Argv) when
+/// those processes need the servers.
 ///
 /// The in-process servers ([`McpServerConfig::Sdk`]) stay on
 /// `--mcp-config` with either value: they carry only their type and name.
 /// [`McpServers::Json`] and [`McpServers::Path`] are always passed with
 /// `--mcp-config`, as the caller wrote them.
-///
-/// The Python SDK has no such option and always uses the command line; the
-/// default follows the TypeScript SDK, which made `initialize` its default
-/// in 0.3.333 (`[wire.mcp-servers-over-initialize-*]` in
-/// `parity/differences.toml`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum McpServersDelivery {
@@ -770,7 +795,9 @@ pub enum McpServersDelivery {
     #[default]
     Initialize,
     /// Every server goes on the command line, in the value of
-    /// `--mcp-config`, as the Python SDK sends them.
+    /// `--mcp-config`, as the Python SDK sends them. The Claude Code
+    /// processes the CLI starts, such as a background session, then
+    /// receive them too.
     Argv,
 }
 

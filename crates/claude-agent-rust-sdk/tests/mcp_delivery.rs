@@ -2,7 +2,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 //! How MCP server configurations reach the CLI: in the initialize request
-//! by default, on the command line with `McpServersDelivery::Argv`.
+//! for a CLI the SDK starts, on the command line with
+//! `McpServersDelivery::Argv` or an `sdk-url` entry of `extra_args`, and
+//! nowhere for a custom transport whose delivery is unset.
 
 mod common;
 
@@ -25,6 +27,13 @@ const SECRET: &str = "token-7c1d0f";
 
 fn options() -> ClaudeAgentOptionsBuilder {
     ClaudeAgentOptions::builder().cli_path("/usr/bin/claude")
+}
+
+/// Options asking for the initialize delivery, which a custom transport,
+/// and a `SubprocessTransport` the application builds, take only when the
+/// delivery is set.
+fn over_initialize() -> ClaudeAgentOptionsBuilder {
+    ClaudeAgentOptions::builder().mcp_servers_delivery(McpServersDelivery::Initialize)
 }
 
 fn stdio_server() -> McpStdioServerConfig {
@@ -77,16 +86,22 @@ fn mcp_config(command: &[String]) -> Value {
 }
 
 #[test]
-fn the_default_delivery_is_the_initialize_request() {
+fn the_delivery_is_unset_by_default() {
+    assert_eq!(ClaudeAgentOptions::default().mcp_servers_delivery, None);
     assert_eq!(
-        ClaudeAgentOptions::default().mcp_servers_delivery,
-        McpServersDelivery::Initialize
+        options()
+            .mcp_servers_delivery(McpServersDelivery::Argv)
+            .build()
+            .unwrap()
+            .mcp_servers_delivery,
+        Some(McpServersDelivery::Argv)
     );
 }
 
 #[test]
-fn a_stdio_server_with_default_options_leaves_the_command_line() {
-    let command = command(with_stdio(options()));
+fn a_stdio_server_with_initialize_delivery_leaves_the_command_line() {
+    let command =
+        command(with_stdio(options()).mcp_servers_delivery(McpServersDelivery::Initialize));
     assert!(has(&command, "--await-initialize"), "{command:?}");
     assert!(!has(&command, "--mcp-config"), "{command:?}");
     assert!(
@@ -97,7 +112,7 @@ fn a_stdio_server_with_default_options_leaves_the_command_line() {
 
 #[test]
 fn a_mixed_map_keeps_only_the_in_process_server_on_the_command_line() {
-    let command = command(mixed(options()));
+    let command = command(mixed(options()).mcp_servers_delivery(McpServersDelivery::Initialize));
     assert!(has(&command, "--await-initialize"), "{command:?}");
     assert_eq!(
         mcp_config(&command),
@@ -108,7 +123,8 @@ fn a_mixed_map_keeps_only_the_in_process_server_on_the_command_line() {
 #[test]
 fn in_process_servers_alone_give_the_command_line_of_argv_delivery() {
     let sdk_only = |builder: ClaudeAgentOptionsBuilder| builder.mcp_server("calc", sdk_server());
-    let initialize = command(sdk_only(options()));
+    let initialize =
+        command(sdk_only(options()).mcp_servers_delivery(McpServersDelivery::Initialize));
     let argv = command(sdk_only(options()).mcp_servers_delivery(McpServersDelivery::Argv));
     assert_eq!(initialize, argv);
     assert!(!has(&initialize, "--await-initialize"));
@@ -178,10 +194,10 @@ fn strict_mcp_config_stays_on_the_command_line_with_either_delivery() {
 /// A mock CLI that answers initialize with `applied` as its
 /// `mcp_servers_applied` (left out when `None`) and every prompt with a
 /// result.
-fn cli_applying(applied: Option<bool>) -> MockTransport {
+fn cli_applying(applied: Option<Value>) -> MockTransport {
     cli_answering(move |frame| {
         if is_control_request(frame, "initialize") {
-            let response = match applied {
+            let response = match &applied {
                 Some(applied) => json!({"mcp_servers_applied": applied}),
                 None => json!({}),
             };
@@ -196,9 +212,9 @@ fn cli_applying(applied: Option<bool>) -> MockTransport {
 
 #[tokio::test(start_paused = true)]
 async fn the_initialize_request_carries_each_server_as_mcp_config_wrote_it() {
-    let transport = cli_applying(Some(true));
+    let transport = cli_applying(Some(json!(true)));
     let client = ClaudeSdkClient::with_transport(
-        with_stdio(ClaudeAgentOptions::builder()).build().unwrap(),
+        with_stdio(over_initialize()).build().unwrap(),
         transport.clone(),
     );
     client.connect().await.unwrap();
@@ -216,9 +232,9 @@ async fn the_initialize_request_carries_each_server_as_mcp_config_wrote_it() {
 
 #[tokio::test(start_paused = true)]
 async fn a_mixed_map_sends_only_the_other_servers_in_the_initialize_request() {
-    let transport = cli_applying(Some(true));
+    let transport = cli_applying(Some(json!(true)));
     let client = ClaudeSdkClient::with_transport(
-        mixed(ClaudeAgentOptions::builder()).build().unwrap(),
+        mixed(over_initialize()).build().unwrap(),
         transport.clone(),
     );
     client.connect().await.unwrap();
@@ -233,7 +249,7 @@ async fn a_mixed_map_sends_only_the_other_servers_in_the_initialize_request() {
 #[tokio::test(start_paused = true)]
 async fn argv_delivery_sends_the_initialize_request_of_before() {
     let transport = cli_applying(None);
-    let options = mixed(ClaudeAgentOptions::builder())
+    let options = mixed(over_initialize())
         .mcp_servers_delivery(McpServersDelivery::Argv)
         .build()
         .unwrap();
@@ -248,9 +264,9 @@ async fn argv_delivery_sends_the_initialize_request_of_before() {
 
 #[tokio::test(start_paused = true)]
 async fn a_session_whose_servers_were_applied_proceeds_and_exposes_the_answer() {
-    let transport = cli_applying(Some(true));
+    let transport = cli_applying(Some(json!(true)));
     let client = ClaudeSdkClient::with_transport(
-        with_stdio(ClaudeAgentOptions::builder()).build().unwrap(),
+        with_stdio(over_initialize()).build().unwrap(),
         transport.clone(),
     );
     client.connect().await.unwrap();
@@ -265,8 +281,8 @@ async fn a_session_whose_servers_were_applied_proceeds_and_exposes_the_answer() 
 #[tokio::test(start_paused = true)]
 async fn servers_the_cli_did_not_apply_give_one_warning_and_the_session_proceeds() {
     let (warnings, _guard) = Warnings::install();
-    let transport = cli_applying(Some(false));
-    let options = mixed(ClaudeAgentOptions::builder())
+    let transport = cli_applying(Some(json!(false)));
+    let options = mixed(over_initialize())
         .mcp_server("remote", McpStdioServerConfig::new("/other"))
         .build()
         .unwrap();
@@ -303,7 +319,7 @@ fn assert_too_old(error: &claude_agent_rust_sdk::Error) {
 async fn a_cli_that_does_not_answer_mcp_servers_applied_is_refused_before_any_prompt() {
     let transport = cli_applying(None);
     let client = ClaudeSdkClient::with_transport(
-        with_stdio(ClaudeAgentOptions::builder()).build().unwrap(),
+        with_stdio(over_initialize()).build().unwrap(),
         transport.clone(),
     );
     let error = client.connect_with_prompt("hi").await.unwrap_err();
@@ -318,7 +334,7 @@ async fn a_cli_that_does_not_answer_mcp_servers_applied_is_refused_before_any_pr
 #[tokio::test(start_paused = true)]
 async fn query_yields_the_too_old_error_before_any_message() {
     let transport = cli_applying(None);
-    let options = with_stdio(ClaudeAgentOptions::builder()).build().unwrap();
+    let options = with_stdio(over_initialize()).build().unwrap();
     let messages = drain(query_with_transport("hi", options, transport.clone())).await;
     let [Err(error)] = messages.as_slice() else {
         panic!("expected one error, got {messages:?}");
@@ -334,7 +350,7 @@ async fn query_yields_the_too_old_error_before_any_message() {
 
 #[tokio::test(start_paused = true)]
 async fn the_answer_is_not_needed_when_no_server_went_through_initialize() {
-    let argv = with_stdio(ClaudeAgentOptions::builder())
+    let argv = with_stdio(over_initialize())
         .mcp_servers_delivery(McpServersDelivery::Argv)
         .build()
         .unwrap();
@@ -598,4 +614,188 @@ async fn a_cli_older_than_2_1_326_is_refused_with_the_opt_out() {
         .find_map(|message| message.as_ref().err())
         .expect("the session was refused");
     assert_too_old(error);
+}
+
+/// The arguments the fake CLI received, from its init message.
+fn fake_args(
+    messages: &[claude_agent_rust_sdk::Result<claude_agent_rust_sdk::Message>],
+) -> Vec<String> {
+    let Some(Ok(claude_agent_rust_sdk::Message::System(system))) = messages.first() else {
+        panic!("{messages:?}");
+    };
+    serde_json::from_value(system.data()["fake_args"].clone()).unwrap()
+}
+
+#[tokio::test]
+async fn an_sdk_url_extra_arg_puts_the_servers_on_mcp_config_and_out_of_the_initialize_request() {
+    let fake = one_turn();
+    let (options, record) = recorded(&fake);
+    let options = with_stdio(options)
+        .extra_arg("sdk-url", Some("wss://example.invalid/session"))
+        .build()
+        .unwrap();
+    let messages: Vec<_> = query("hi", options).collect().await;
+    assert!(messages.iter().all(Result::is_ok), "{messages:?}");
+    let arguments = fake_args(&messages);
+    assert!(!has(&arguments, "--await-initialize"), "{arguments:?}");
+    assert_eq!(
+        mcp_config(&arguments)["mcpServers"]["local"]["env"]["API_TOKEN"],
+        SECRET
+    );
+    let frames = stdin_frames(&record);
+    assert_eq!(frames[0]["request"]["subtype"], "initialize");
+    assert!(
+        frames[0]["request"].get("mcpServers").is_none(),
+        "{frames:?}"
+    );
+}
+
+#[test]
+fn an_extra_arg_key_starting_with_sdk_url_equals_puts_the_servers_on_mcp_config() {
+    let command = command(
+        with_stdio(options())
+            .mcp_servers_delivery(McpServersDelivery::Initialize)
+            .extra_arg("sdk-url=wss://example.invalid/session", None),
+    );
+    assert!(!has(&command, "--await-initialize"), "{command:?}");
+    assert!(mcp_config(&command)["mcpServers"]["local"].is_object());
+}
+
+#[test]
+fn an_sdk_url_extra_arg_wins_over_an_explicit_initialize_delivery() {
+    let command = command(
+        with_stdio(options())
+            .mcp_servers_delivery(McpServersDelivery::Initialize)
+            .extra_arg("sdk-url", Some("wss://example.invalid/session")),
+    );
+    assert!(!has(&command, "--await-initialize"), "{command:?}");
+    assert!(mcp_config(&command)["mcpServers"]["local"].is_object());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_sdk_url_extra_arg_needs_no_mcp_servers_applied_answer() {
+    let transport = cli_applying(None);
+    let options = with_stdio(over_initialize())
+        .extra_arg("sdk-url", Some("wss://example.invalid/session"))
+        .build()
+        .unwrap();
+    let client = ClaudeSdkClient::with_transport(options, transport.clone());
+    client.connect().await.unwrap();
+    assert!(initialize_request(&transport).get("mcpServers").is_none());
+    client.disconnect().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_mcp_servers_applied_answer_that_is_not_a_boolean_is_refused_like_a_missing_one() {
+    let transport = cli_applying(Some(json!("yes")));
+    let client = ClaudeSdkClient::with_transport(
+        with_stdio(over_initialize()).build().unwrap(),
+        transport.clone(),
+    );
+    let error = client.connect_with_prompt("hi").await.unwrap_err();
+    assert_too_old(&error);
+    let frames = transport.written_frames();
+    assert!(
+        frames.iter().all(|frame| frame["type"] != "user"),
+        "{frames:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_custom_transport_with_the_delivery_unset_receives_no_server_and_its_query_runs() {
+    let transport = cli_applying(None);
+    let options = with_stdio(ClaudeAgentOptions::builder()).build().unwrap();
+    let messages = drain(query_with_transport("hi", options, transport.clone())).await;
+    assert!(
+        initialize_request(&transport).get("mcpServers").is_none(),
+        "{:?}",
+        initialize_request(&transport)
+    );
+    assert!(messages.iter().all(Result::is_ok), "{messages:?}");
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, Ok(claude_agent_rust_sdk::Message::Result(_)))),
+        "{messages:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_over_a_custom_transport_with_the_delivery_unset_sends_no_server() {
+    let transport = cli_applying(None);
+    let client = ClaudeSdkClient::with_transport(
+        with_stdio(ClaudeAgentOptions::builder()).build().unwrap(),
+        transport.clone(),
+    );
+    client.connect().await.unwrap();
+    assert!(initialize_request(&transport).get("mcpServers").is_none());
+    client.disconnect().await.unwrap();
+}
+
+#[test]
+fn a_subprocess_transport_the_application_builds_writes_unset_servers_on_mcp_config() {
+    let command = command(with_stdio(options()));
+    assert!(!has(&command, "--await-initialize"), "{command:?}");
+    assert_eq!(
+        mcp_config(&command)["mcpServers"]["local"]["env"]["API_TOKEN"],
+        SECRET
+    );
+}
+
+fn typed_stdio_server() -> McpStdioServerConfig {
+    serde_json::from_value(json!({"type": "stdio", "command": "node"})).unwrap()
+}
+
+#[test]
+fn a_stdio_server_read_with_its_type_writes_it_first_on_mcp_config() {
+    let command = command(
+        options()
+            .mcp_server("local", typed_stdio_server())
+            .mcp_servers_delivery(McpServersDelivery::Argv),
+    );
+    assert_eq!(
+        mcp_config(&command),
+        json!({"mcpServers": {"local": {"type": "stdio", "command": "node"}}})
+    );
+    #[cfg(feature = "preserve-order")]
+    assert_eq!(
+        value_of(&command, "--mcp-config"),
+        Some(r#"{"mcpServers": {"local": {"type": "stdio", "command": "node"}}}"#)
+    );
+}
+
+#[tokio::test]
+async fn a_stdio_server_read_with_its_type_keeps_it_first_in_the_initialize_request() {
+    let fake = one_turn();
+    let (options, record) = recorded(&fake);
+    let options = options
+        .mcp_server("local", typed_stdio_server())
+        .build()
+        .unwrap();
+    let messages: Vec<_> = query("hi", options).collect().await;
+    assert!(messages.iter().all(Result::is_ok), "{messages:?}");
+    let frames = stdin_frames(&record);
+    let local = &frames[0]["request"]["mcpServers"]["local"];
+    assert_eq!(local, &json!({"type": "stdio", "command": "node"}));
+    let text = std::fs::read_to_string(&record).unwrap();
+    let initialize_line = text
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|record| record["record"] == "stdin")
+        .unwrap();
+    let written = initialize_line["text"].as_str().unwrap();
+    #[cfg(feature = "preserve-order")]
+    assert!(
+        written.contains(r#""local":{"type":"stdio","command":"node"}"#),
+        "{written}"
+    );
+}
+
+#[test]
+fn a_stdio_server_built_without_a_type_is_written_without_one() {
+    let written = serde_json::to_value(claude_agent_rust_sdk::McpServerConfig::from(
+        McpStdioServerConfig::new("node"),
+    ))
+    .unwrap();
+    assert_eq!(written, json!({"command": "node"}));
 }
