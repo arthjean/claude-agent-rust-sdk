@@ -57,10 +57,10 @@
     {
       "id": "EP-027",
       "title": "Control session lifecycle",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "stories_total": 5,
-      "stories_done": 0
+      "stories_done": 5
     },
     {
       "id": "EP-028",
@@ -479,66 +479,66 @@
       "id": "US-118",
       "title": "Order the initialize handshake as the references do",
       "epic": "EP-027",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "blocked_by": [
         "US-092"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-06",
+      "completed_at": "2026-12-06",
+      "reviewed_at": "2026-12-06"
     },
     {
       "id": "US-119",
       "title": "Reset the last error result as TS 0.3.335 does",
       "epic": "EP-027",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "blocked_by": [
         "US-092"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-06",
+      "completed_at": "2026-12-06",
+      "reviewed_at": "2026-12-06"
     },
     {
       "id": "US-120",
       "title": "Route control traffic as the references do",
       "epic": "EP-027",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "blocked_by": [
         "US-092"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-06",
+      "completed_at": "2026-12-06",
+      "reviewed_at": "2026-12-06"
     },
     {
       "id": "US-121",
       "title": "End resume conflicts, the timeout variable and mirror frames as Python does",
       "epic": "EP-027",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "blocked_by": [
         "US-092"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-06",
+      "completed_at": "2026-12-06",
+      "reviewed_at": "2026-12-06"
     },
     {
       "id": "US-122",
       "title": "Keep the hook output key order the application wrote",
       "epic": "EP-027",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "blocked_by": [
         "US-092"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-06",
+      "completed_at": "2026-12-06",
+      "reviewed_at": "2026-12-06"
     },
     {
       "id": "US-123",

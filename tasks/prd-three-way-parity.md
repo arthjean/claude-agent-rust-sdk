@@ -19,6 +19,8 @@
 | 1.11 | 2026-12-06 | Arthur Jean | EP-026 implementation: five departures. (1) Both stories rest on one internal notion, who starts the CLI (`Launch` in `src/types/options.rs`): a CLI the session starts gets the TypeScript form (MCP servers of a map and the system prompt in the initialize request), and a transport the application gave gets the Python form. A `SubprocessTransport` the application builds is such a transport, so with the delivery unset it writes the servers on `--mcp-config` and the prompt on `--system-prompt`, as Python's transport does; reading the unset delivery as `Initialize` there would have left the servers nowhere (no initialize servers from the custom-transport session, `--await-initialize` and no `--mcp-config` on its command line). (2) US-117 says nothing of custom transports: a custom transport receives no system prompt in the initialize request, as a Python custom transport receives none and as Rust behaved before (R2, the CT21 reasoning). (3) `docs/validation/system-prompt-over-initialize.md` found two boundaries: CLI 2.1.63 declares `systemPrompt` as a string, 2.1.110 as the list the crate and TypeScript send; a run against a local stand-in for the API shows 2.1.109 drops the list-form prompt and 2.1.110 applies it, so the warning names 2.1.110. (4) `[wire.ts-initialize-key-order-initialize-request-key-order]` (row D17, R4, out of score) is removed: with `appendSystemPrompt` now in the Rust request of `system-prompt-preset`, Python and Rust differ below that location, and the harness drops a key-order location only the TypeScript pairs report in that case (`xtask/src/differential/merge.rs`), so the entry went stale. (5) `cargo xtask semver-check` passes although `mcp_servers_delivery` changes type: `cargo-semver-checks` has no lint for a field type change, so the break rests on the `Breaking changes` entry of `CHANGELOG.md` and the next release must raise the minor version. The macOS and Windows halves of the 200,000-character criterion wait for CI. |
 | 1.12 | 2026-12-06 | Arthur Jean | EP-026 review: the five departures of 1.11 are kept. One fix to the US-117 warning criterion: an unset system prompt now arms the warning too, since the session sends `[""]`, the empty prompt Python asks for with `--system-prompt ""` (upstream CHANGELOG #290), and a CLI older than 2.1.110 skips it and runs with its own default prompt; the criterion named only a set prompt or append text (`tests/system_prompt.rs::an_unset_prompt_on_a_cli_older_than_the_first_to_read_it_warns_once`). The e2e harness test `a_cli_older_than_2_0_0_logs_a_warning_when_a_session_starts` now expects that second warning beside the 2.0.0 one. The macOS and Windows halves of the 200,000-character criterion still wait for the CI `gates` job, so US-117 stays `IN_REVIEW`. |
 | 1.13 | 2026-12-06 | Arthur Jean | EP-026 certified: the macOS and Windows halves of the 200,000-character criterion of US-117 pass on the `Quality gates` jobs of CI run 47648731466 (commit 885c7a8), whose every job is green, line coverage 93.65%. |
+| 1.14 | 2026-12-06 | Arthur Jean | EP-027 implementation: four departures. (1) US-118: with the prompt written before the initialize answer, a session without hooks closed stdin right after it, before the answer, so the standard input now closes only once the handshake has ended (`wait_for_run_end_and_end_input` in `src/control/mod.rs`), as the TypeScript SDK closes it after the result; the existing test `query_fails_after_the_default_initialize_timeout_when_the_cli_never_answers` now expects the unheld prompt to be written. (2) US-120: TypeScript 0.3.335 runs a control request without `request_id` and answers it under an undefined id, success included (`handleControlRequest`); the crate answers the `error` the criterion asks for and runs no handler, since without an id the request can be neither cancelled nor matched. (3) US-122: a typed `SyncHookOutput` went through a `serde_json::Value`, so without `preserve-order` its keys were sorted, which contradicted the criterion on declaration order; hook outputs are now serialized straight into the answer frame. (4) US-121: a failed `SessionConfig::from_options` (now the malformed timeout variable) left the temporary config directory of a store resume behind; `ControlSession::prepare` removes it on any error after the load. |
+| 1.15 | 2026-12-06 | Arthur Jean | EP-027 review: the four departures of 1.14 are kept. Three fixes the criteria did not name, each found by the review of the handshake (US-118): (1) a prompt stream that wrote nothing closed stdin right after the initialize request, before its answer (`stream_input` in `src/control/mod.rs` now waits for the handshake, test `an_empty_prompt_stream_keeps_the_input_open_until_the_initialize_answer`); (2) a `connect` cancelled while a `receive_messages()` stream polled during it held the session left the CLI running for as long as that stream lived (the guard of `ClaudeSdkClient::open` now closes the session on a detached task, test `a_cancelled_connect_closes_the_cli_although_a_message_stream_holds_the_session`), which the R0(e) guards this epic keeps forbid; (3) a successful `connect` emptied the connecting slot before it filled the connected one, so a concurrent control call could read `NotConnected` in between (the order is now reversed). Not applied: a held `interrupt` counts its wait for the initialize answer against its own 60 s timeout, so a handshake slower than 60 s (a large `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT`) ends it with `ControlTimeout` although nothing was written. |
 
 ## Problem Statement
 
@@ -1673,24 +1675,24 @@ A session opens, routes its control traffic, ends, and recovers as the reference
 - `tests/client.rs:504` (`disconnect_during_a_connect_closes_the_session_being_opened_at_once`) and `parity/differences.toml` `[behavior.disconnect-during-connect]`: the CT77 guard, kept under rule R0(e) and recorded by US-093.
 
 **Acceptance Criteria:**
-- [ ] Given `query()` with a text prompt, no hook, no permission callback and no MCP server in the initialize request, when the fake CLI answers initialize only after it reads the user frame, then the query yields the result (the prompt is written right after the initialize request)
-- [ ] Given the same options and `ClaudeSdkClient::connect_with_prompt`, when the fake CLI answers initialize only after it reads the user frame, then `connect_with_prompt` returns `Ok`
-- [ ] Given a stdio server sent in the initialize request, when the session opens, then the user frame is written only after the initialize answer
-- [ ] Given a hook matcher whose `on_failure` blocks, when the session opens, then the user frame is written only after the initialize answer
-- [ ] Given a hook matcher without `on_failure`, when the session opens, then the user frame is written only after the initialize answer (rule R0(d))
-- [ ] Given a `can_use_tool` callback, when the session opens, then the user frame is written only after the initialize answer (rule R0(d))
-- [ ] Given a `can_use_tool` callback and an error answer to initialize, when `query()` runs, then no user frame is written and the stream yields the `ErrorKind::Control` error with the CLI's text
-- [ ] Given a held prompt and an initialize answer that lacks `hook_on_failure_supported` while a hook is set to block, when the session opens, then no user frame is written
-- [ ] Given an unheld prompt and an error answer to initialize, when `query()` runs, then the stream yields the `ErrorKind::Control` error with the CLI's text, no message after it, and the CLI is closed
-- [ ] Given a `ClaudeSdkClient` whose `connect` waits for the initialize answer and no held prompt, when `interrupt()` is called meanwhile, then it does not fail with `NotConnected`, and its frame is written after the initialize request
-- [ ] Given that call and a CLI that answers both requests, then `interrupt()` returns `Ok`
-- [ ] Given a held prompt, when `interrupt()` is called during the handshake, then its frame is written only after the initialize answer, as TS's `Let` set waits behind the hold
-- [ ] Given `receive_messages()` first polled while `connect` waits for the initialize answer, when the CLI writes a message before it answers, then the stream yields that message instead of `NotConnected`
-- [ ] Given `receive_messages()` polled during a `connect` that then fails, then the stream ends
-- [ ] `parity/differences.toml` has a `[behavior]` entry for the prompt written before the initialize answer (Python waits; rule R3(a)), whose `test` is the test of the first criterion
-- [ ] `parity/differences.toml` has a `[behavior]` entry for the R0(d) hold, whose reason names the failure it stops (a turn whose tool calls run before the hooks and the permission callback are registered, or after initialize failed) and states that TypeScript 0.3.335 writes the prompt at once in that case, with `test` naming the test of the sixth criterion
-- [ ] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` saying that the first prompt and the control calls no longer wait for the initialize answer, except when the request registers hooks, blocking or not, or a permission callback, or sends MCP servers in the initialize request, and that `receive_messages()` and `interrupt()` work while `connect` waits
-- [ ] In `parity/behaviors.toml`, row CT10 is `aligned` with `rule = "R0"` and `evidence` naming the test of the sixth criterion, and rows CT38 and CT39 are `aligned` with `evidence` naming the tests of the tenth and thirteenth criteria
+- [x] Given `query()` with a text prompt, no hook, no permission callback and no MCP server in the initialize request, when the fake CLI answers initialize only after it reads the user frame, then the query yields the result (the prompt is written right after the initialize request)
+- [x] Given the same options and `ClaudeSdkClient::connect_with_prompt`, when the fake CLI answers initialize only after it reads the user frame, then `connect_with_prompt` returns `Ok`
+- [x] Given a stdio server sent in the initialize request, when the session opens, then the user frame is written only after the initialize answer
+- [x] Given a hook matcher whose `on_failure` blocks, when the session opens, then the user frame is written only after the initialize answer
+- [x] Given a hook matcher without `on_failure`, when the session opens, then the user frame is written only after the initialize answer (rule R0(d))
+- [x] Given a `can_use_tool` callback, when the session opens, then the user frame is written only after the initialize answer (rule R0(d))
+- [x] Given a `can_use_tool` callback and an error answer to initialize, when `query()` runs, then no user frame is written and the stream yields the `ErrorKind::Control` error with the CLI's text
+- [x] Given a held prompt and an initialize answer that lacks `hook_on_failure_supported` while a hook is set to block, when the session opens, then no user frame is written
+- [x] Given an unheld prompt and an error answer to initialize, when `query()` runs, then the stream yields the `ErrorKind::Control` error with the CLI's text, no message after it, and the CLI is closed
+- [x] Given a `ClaudeSdkClient` whose `connect` waits for the initialize answer and no held prompt, when `interrupt()` is called meanwhile, then it does not fail with `NotConnected`, and its frame is written after the initialize request
+- [x] Given that call and a CLI that answers both requests, then `interrupt()` returns `Ok`
+- [x] Given a held prompt, when `interrupt()` is called during the handshake, then its frame is written only after the initialize answer, as TS's `Let` set waits behind the hold
+- [x] Given `receive_messages()` first polled while `connect` waits for the initialize answer, when the CLI writes a message before it answers, then the stream yields that message instead of `NotConnected`
+- [x] Given `receive_messages()` polled during a `connect` that then fails, then the stream ends
+- [x] `parity/differences.toml` has a `[behavior]` entry for the prompt written before the initialize answer (Python waits; rule R3(a)), whose `test` is the test of the first criterion
+- [x] `parity/differences.toml` has a `[behavior]` entry for the R0(d) hold, whose reason names the failure it stops (a turn whose tool calls run before the hooks and the permission callback are registered, or after initialize failed) and states that TypeScript 0.3.335 writes the prompt at once in that case, with `test` naming the test of the sixth criterion
+- [x] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` saying that the first prompt and the control calls no longer wait for the initialize answer, except when the request registers hooks, blocking or not, or a permission callback, or sends MCP servers in the initialize request, and that `receive_messages()` and `interrupt()` work while `connect` waits
+- [x] In `parity/behaviors.toml`, row CT10 is `aligned` with `rule = "R0"` and `evidence` naming the test of the sixth criterion, and rows CT38 and CT39 are `aligned` with `evidence` naming the tests of the tenth and thirteenth criteria
 
 #### US-119: Reset the last error result as TS 0.3.335 does
 **Description:** As a Rust application developer, I want an error result followed by a failing exit to end with that error result's text whenever TypeScript 0.3.335 keeps it, so that I see why the run failed instead of a bare exit code.
@@ -1715,19 +1717,19 @@ A session opens, routes its control traffic, ends, and recovers as the reference
 - `parity/differences.toml` `[behavior.keep-alive-keeps-error-result]` (already aligned, rows CT60 and TY31).
 
 **Acceptance Criteria:**
-- [ ] Given an error result, then a `system` frame `session_writes_lost`, then exit code 1, when the query runs, then its last item is `ErrorKind::ResultError` with the error result's text (today `ErrorKind::Process`)
-- [ ] Given an error result, then a `system` frame `plugin_install`, then exit code 1, then the last item is `ErrorKind::ResultError`
-- [ ] Given an error result, then a `system` frame whose subtype starts with `ui_` and that holds an `op` key, then exit code 1, then the last item is `ErrorKind::ResultError`
-- [ ] Given an error result, then a `system` frame `post_turn_summary`, `task_summary` or `session_metadata`, then exit code 1, then the last item is `ErrorKind::ResultError` for each of the three
-- [ ] Given an error result, then an `active_goal` or an `autocompact_state` frame, then exit code 1, then the last item is `ErrorKind::ResultError` for each of the two
-- [ ] Given an error result, then a `system` frame `ui_panel` without an `op` key, then exit code 1, then the last item is `ErrorKind::Process`
-- [ ] Given an error result with text E, then a success result with `num_turns: 0` and `result: ""`, then exit code 1, then the last item is `ErrorKind::ResultError` carrying E
-- [ ] Given the same model-less turn followed by an `assistant` frame, then exit code 1, then the last item is `ErrorKind::Process`
-- [ ] Given the same model-less turn followed by a `system` frame `compact_boundary`, then exit code 1, then the last item is `ErrorKind::Process`
-- [ ] Given an error result, then a success result with `num_turns: 0` and `result: "done"`, then exit code 1, then the last item is `ErrorKind::Process`
-- [ ] The module docs of `src/control/mod.rs` describe the bookkeeping as the TypeScript 0.3.335 list, and `parity/differences.toml` has a `[behavior]` entry for the Python difference (rule R3(a)) whose `test` is the test of the first criterion
-- [ ] `CHANGELOG.md` has a `### Fixed` entry under `## Unreleased` saying that an error result followed by a failing exit ends with the error result's text across the frames TypeScript 0.3.335 lets through
-- [ ] In `parity/behaviors.toml`, rows CT61, TY30 and TY32 are `aligned` with `evidence` naming the tests of the first and seventh criteria
+- [x] Given an error result, then a `system` frame `session_writes_lost`, then exit code 1, when the query runs, then its last item is `ErrorKind::ResultError` with the error result's text (today `ErrorKind::Process`)
+- [x] Given an error result, then a `system` frame `plugin_install`, then exit code 1, then the last item is `ErrorKind::ResultError`
+- [x] Given an error result, then a `system` frame whose subtype starts with `ui_` and that holds an `op` key, then exit code 1, then the last item is `ErrorKind::ResultError`
+- [x] Given an error result, then a `system` frame `post_turn_summary`, `task_summary` or `session_metadata`, then exit code 1, then the last item is `ErrorKind::ResultError` for each of the three
+- [x] Given an error result, then an `active_goal` or an `autocompact_state` frame, then exit code 1, then the last item is `ErrorKind::ResultError` for each of the two
+- [x] Given an error result, then a `system` frame `ui_panel` without an `op` key, then exit code 1, then the last item is `ErrorKind::Process`
+- [x] Given an error result with text E, then a success result with `num_turns: 0` and `result: ""`, then exit code 1, then the last item is `ErrorKind::ResultError` carrying E
+- [x] Given the same model-less turn followed by an `assistant` frame, then exit code 1, then the last item is `ErrorKind::Process`
+- [x] Given the same model-less turn followed by a `system` frame `compact_boundary`, then exit code 1, then the last item is `ErrorKind::Process`
+- [x] Given an error result, then a success result with `num_turns: 0` and `result: "done"`, then exit code 1, then the last item is `ErrorKind::Process`
+- [x] The module docs of `src/control/mod.rs` describe the bookkeeping as the TypeScript 0.3.335 list, and `parity/differences.toml` has a `[behavior]` entry for the Python difference (rule R3(a)) whose `test` is the test of the first criterion
+- [x] `CHANGELOG.md` has a `### Fixed` entry under `## Unreleased` saying that an error result followed by a failing exit ends with the error result's text across the frames TypeScript 0.3.335 lets through
+- [x] In `parity/behaviors.toml`, rows CT61, TY30 and TY32 are `aligned` with `evidence` naming the tests of the first and seventh criteria
 
 #### US-120: Route control traffic as the references do
 **Description:** As a Rust application developer, I want control answers, malformed control frames and unread messages handled as the references handle them, so that a control call behaves the same whichever SDK I port from.
@@ -1755,13 +1757,13 @@ A session opens, routes its control traffic, ends, and recovers as the reference
 - `src/control/mod.rs:1003-1015` (one timeout over write and wait) and `:616-628`, `:1100` (`fail_pending`), with `tests/control_protocol.rs:1755`, `:315`, `:459` and `[behavior.control-timeout-covers-write]`, `[behavior.pending-requests-fail-at-end]`: the CT26 and CT30 guards, kept under rule R0(e) and recorded by US-093.
 
 **Acceptance Criteria:**
-- [ ] Given an initialize answer whose `response` is the string `"ok"`, when `connect` returns, then `server_info()` returns `Some("ok")` (today `{}`)
-- [ ] Given a control request without `request_id`, then the CLI receives one `control_response` of subtype `error` with no `request_id` key
-- [ ] Given that frame, then the session goes on and a later `interrupt()` is answered
-- [ ] Given an application that reads no message while the CLI writes 32 MiB of messages and then a `can_use_tool` request, then the request is answered (the 16 MiB budget is gone)
-- [ ] `[behavior.control-routed-past-unread-messages]` says the reader never stops, as TypeScript's, and `[behavior.malformed-control-frames]` no longer covers the two frames this story changes
-- [ ] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` saying that `server_info()` returns an initialize answer that is not an object as sent, that a control request without `request_id` gets an error answer, and that the reader no longer stops after 16 MiB of unread messages
-- [ ] In `parity/behaviors.toml`, rows CT29, CT58 and CT63 are `aligned` with `evidence` naming the tests of the first, second and fourth criteria
+- [x] Given an initialize answer whose `response` is the string `"ok"`, when `connect` returns, then `server_info()` returns `Some("ok")` (today `{}`)
+- [x] Given a control request without `request_id`, then the CLI receives one `control_response` of subtype `error` with no `request_id` key (departure, changelog 1.14: TypeScript 0.3.335 runs such a request and answers it under an undefined id, success included; the crate answers the error this criterion asks for, without running a handler)
+- [x] Given that frame, then the session goes on and a later `interrupt()` is answered
+- [x] Given an application that reads no message while the CLI writes 32 MiB of messages and then a `can_use_tool` request, then the request is answered (the 16 MiB budget is gone)
+- [x] `[behavior.control-routed-past-unread-messages]` says the reader never stops, as TypeScript's, and `[behavior.malformed-control-frames]` no longer covers the two frames this story changes
+- [x] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` saying that `server_info()` returns an initialize answer that is not an object as sent, that a control request without `request_id` gets an error answer, and that the reader no longer stops after 16 MiB of unread messages
+- [x] In `parity/behaviors.toml`, rows CT29, CT58 and CT63 are `aligned` with `evidence` naming the tests of the first, second and fourth criteria
 
 #### US-121: End resume conflicts, the timeout variable and mirror frames as Python does
 **Description:** As a Rust application developer porting from Python, I want a store conflict, a malformed timeout variable and a malformed mirror frame to end as they do in Python, so that the port changes no outcome I relied on.
@@ -1789,23 +1791,23 @@ A session opens, routes its control traffic, ends, and recovers as the reference
 - `src/client.rs:228-230` and `:256-258`, `src/query.rs:203`, with `tests/client.rs:100`, `:465` and `[behavior.reconnect-closes-previous]`: the CT76 and CT78 guards (a second `connect` closes the first session; a failed open closes the transport), kept under rule R0(e) and recorded by US-093.
 
 **Acceptance Criteria:**
-- [ ] Given `can_use_tool` and `permission_prompt_tool_name` together, when `build()` runs, then it returns `Ok`
-- [ ] Given those options, a session store holding session S and `resume(S)`, when `connect` runs, then the store's `load` is called once for S and `connect` then fails with `ErrorKind::Config` naming both options
-- [ ] Given that failure, then the temporary config directory of the resume is removed
-- [ ] Given the same conflict without a store, when `connect` runs, then it fails with the same error and no CLI process is started
-- [ ] Given `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT=abc`, when `connect` runs, then it fails with `ErrorKind::Config` naming the variable and its value, and no user message is written
-- [ ] Given the same variable, when `query()` runs, then its first item is that error
-- [ ] Given `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT=120_000`, then the initialize timeout is 120 s (unchanged)
-- [ ] Given a session store and a `transcript_mirror` frame without `filePath`, then the message stream yields an `ErrorKind::MessageParse` error carrying the frame and ends
-- [ ] Given a session store and a `transcript_mirror` frame without `entries`, then the message stream yields the same kind of error and ends
-- [ ] Given no session store and a `transcript_mirror` frame without `filePath`, then the frame is ignored and the session goes on, as Python ignores mirror frames without a batcher
-- [ ] `parity/differences.toml` no longer holds `[behavior.malformed-stream-close-timeout]`, and `[behavior.malformed-mirror-frames]` covers only a frame whose keys are present with another JSON type, which this story leaves as it is
-- [ ] The rustdoc of `ClaudeAgentOptionsBuilder::build` no longer lists `can_use_tool` with `permission_prompt_tool_name` among its errors
-- [ ] The rustdoc of `ClaudeSdkClient::connect` lists, among its errors, `can_use_tool` with `permission_prompt_tool_name` (`ErrorKind::Config`, raised after the session store's `load`)
-- [ ] The rustdoc of `ClaudeSdkClient::connect` lists, among its errors, a `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT` that is not an integer (`ErrorKind::Config`)
-- [ ] The doc comment of `initialize_timeout` no longer describes a fallback to 60 s for a malformed value
-- [ ] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` saying that `build()` no longer refuses `can_use_tool` with `permission_prompt_tool_name` (the connect does, after the session store's `load`), that a `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT` that is not an integer fails the connect instead of falling back to 60 s, and that a mirror frame without `filePath` or `entries` ends the stream when a session store is set
-- [ ] In `parity/behaviors.toml`, rows CT79, CT91 and CT93 are `aligned` with `evidence` naming the tests of the second, fifth and eighth criteria
+- [x] Given `can_use_tool` and `permission_prompt_tool_name` together, when `build()` runs, then it returns `Ok`
+- [x] Given those options, a session store holding session S and `resume(S)`, when `connect` runs, then the store's `load` is called once for S and `connect` then fails with `ErrorKind::Config` naming both options
+- [x] Given that failure, then the temporary config directory of the resume is removed
+- [x] Given the same conflict without a store, when `connect` runs, then it fails with the same error and no CLI process is started
+- [x] Given `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT=abc`, when `connect` runs, then it fails with `ErrorKind::Config` naming the variable and its value, and no user message is written
+- [x] Given the same variable, when `query()` runs, then its first item is that error
+- [x] Given `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT=120_000`, then the initialize timeout is 120 s (unchanged)
+- [x] Given a session store and a `transcript_mirror` frame without `filePath`, then the message stream yields an `ErrorKind::MessageParse` error carrying the frame and ends
+- [x] Given a session store and a `transcript_mirror` frame without `entries`, then the message stream yields the same kind of error and ends
+- [x] Given no session store and a `transcript_mirror` frame without `filePath`, then the frame is ignored and the session goes on, as Python ignores mirror frames without a batcher
+- [x] `parity/differences.toml` no longer holds `[behavior.malformed-stream-close-timeout]`, and `[behavior.malformed-mirror-frames]` covers only a frame whose keys are present with another JSON type, which this story leaves as it is
+- [x] The rustdoc of `ClaudeAgentOptionsBuilder::build` no longer lists `can_use_tool` with `permission_prompt_tool_name` among its errors
+- [x] The rustdoc of `ClaudeSdkClient::connect` lists, among its errors, `can_use_tool` with `permission_prompt_tool_name` (`ErrorKind::Config`, raised after the session store's `load`)
+- [x] The rustdoc of `ClaudeSdkClient::connect` lists, among its errors, a `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT` that is not an integer (`ErrorKind::Config`)
+- [x] The doc comment of `initialize_timeout` no longer describes a fallback to 60 s for a malformed value
+- [x] `CHANGELOG.md` has a `### Changed` entry under `## Unreleased` saying that `build()` no longer refuses `can_use_tool` with `permission_prompt_tool_name` (the connect does, after the session store's `load`), that a `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT` that is not an integer fails the connect instead of falling back to 60 s, and that a mirror frame without `filePath` or `entries` ends the stream when a session store is set
+- [x] In `parity/behaviors.toml`, rows CT79, CT91 and CT93 are `aligned` with `evidence` naming the tests of the second, fifth and eighth criteria
 
 #### US-122: Keep the hook output key order the application wrote
 **Description:** As a Rust application developer, I want a hook callback to be able to answer with a JSON object sent in the order I wrote its keys, as Python and TypeScript send theirs, so that my hook answer reaches the CLI as I built it.
@@ -1827,19 +1829,19 @@ A session opens, routes its control traffic, ends, and recovers as the reference
 - `src/control/handlers.rs:229-252` (the blank deny), with `tests/control_protocol.rs:1329` and `[wire.blank-deny-message]`: the CT45, TY47 and D24 guard, kept under rule R0(c) and recorded by US-093.
 
 **Acceptance Criteria:**
-- [ ] `HookOutput` has a new variant `Raw(IndexMap<String, Value>)`
-- [ ] `HookOutput` stays `#[non_exhaustive]`
-- [ ] Given a hook callback that returns `HookOutput::Raw` with keys `decision`, `reason`, `systemMessage`, `hookSpecificOutput` in this order, then the `response` of the CLI's `control_response` holds them in this order
-- [ ] Given the same callback and the crate built without the `preserve-order` feature, then the `response` holds the keys in the same order
-- [ ] Given `HookOutput::Raw` holding `continue` and `stopReason`, then both keys reach the CLI under those names, in the order written
-- [ ] Given `HookOutput::Raw` whose `hookSpecificOutput` is a string, then it is sent as given and the CLI's validation decides
-- [ ] Given a hook callback that returns an error instead of an output, when the CLI sends the hook request, then the CLI receives the same error answer as today, and no raw variant is involved
-- [ ] Given a typed `SyncHookOutput`, then its fields are still written in declaration order
-- [ ] The rustdoc of `SyncHookOutput` names `HookOutput::Raw` for an application that needs its own key order
-- [ ] The Rust parity driver answers hook callbacks with `HookOutput::Raw` built from the case's canned output
-- [ ] `parity/differences.toml` no longer holds `[wire.hook-output-key-order]` or `[wire.hook-output-key-order-control]`
-- [ ] `CHANGELOG.md` has a `### Added` entry under `## Unreleased` for `HookOutput::Raw`, saying that it sends the keys in the order the callback wrote them
-- [ ] In `parity/behaviors.toml`, row CT47 is `aligned` with `evidence` naming the test of the third criterion
+- [x] `HookOutput` has a new variant `Raw(IndexMap<String, Value>)`
+- [x] `HookOutput` stays `#[non_exhaustive]`
+- [x] Given a hook callback that returns `HookOutput::Raw` with keys `decision`, `reason`, `systemMessage`, `hookSpecificOutput` in this order, then the `response` of the CLI's `control_response` holds them in this order
+- [x] Given the same callback and the crate built without the `preserve-order` feature, then the `response` holds the keys in the same order
+- [x] Given `HookOutput::Raw` holding `continue` and `stopReason`, then both keys reach the CLI under those names, in the order written
+- [x] Given `HookOutput::Raw` whose `hookSpecificOutput` is a string, then it is sent as given and the CLI's validation decides
+- [x] Given a hook callback that returns an error instead of an output, when the CLI sends the hook request, then the CLI receives the same error answer as today, and no raw variant is involved
+- [x] Given a typed `SyncHookOutput`, then its fields are still written in declaration order
+- [x] The rustdoc of `SyncHookOutput` names `HookOutput::Raw` for an application that needs its own key order
+- [x] The Rust parity driver answers hook callbacks with `HookOutput::Raw` built from the case's canned output
+- [x] `parity/differences.toml` no longer holds `[wire.hook-output-key-order]` or `[wire.hook-output-key-order-control]`
+- [x] `CHANGELOG.md` has a `### Added` entry under `## Unreleased` for `HookOutput::Raw`, saying that it sends the keys in the order the callback wrote them
+- [x] In `parity/behaviors.toml`, row CT47 is `aligned` with `evidence` naming the test of the third criterion
 
 ---
 
