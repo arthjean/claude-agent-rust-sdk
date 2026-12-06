@@ -49,10 +49,10 @@
     {
       "id": "EP-026",
       "title": "The initialize request",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "priority": "P1",
       "stories_total": 2,
-      "stories_done": 1
+      "stories_done": 2
     },
     {
       "id": "EP-027",
@@ -465,14 +465,14 @@
       "id": "US-117",
       "title": "Send the system prompt in the initialize request",
       "epic": "EP-026",
-      "status": "IN_REVIEW",
+      "status": "DONE",
       "priority": "P1",
       "blocked_by": [
         "US-092",
         "US-102"
       ],
       "started_at": "2026-12-06",
-      "completed_at": null,
+      "completed_at": "2026-12-06",
       "reviewed_at": "2026-12-06"
     },
     {
