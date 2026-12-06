@@ -49,10 +49,10 @@
     {
       "id": "EP-026",
       "title": "The initialize request",
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "priority": "P1",
       "stories_total": 2,
-      "stories_done": 0
+      "stories_done": 1
     },
     {
       "id": "EP-027",
@@ -451,29 +451,29 @@
       "id": "US-116",
       "title": "Complete the initialize delivery of MCP servers",
       "epic": "EP-026",
-      "status": "TODO",
+      "status": "DONE",
       "priority": "P1",
       "blocked_by": [
         "US-092",
         "US-104"
       ],
-      "started_at": null,
-      "completed_at": null,
-      "reviewed_at": null
+      "started_at": "2026-12-06",
+      "completed_at": "2026-12-06",
+      "reviewed_at": "2026-12-06"
     },
     {
       "id": "US-117",
       "title": "Send the system prompt in the initialize request",
       "epic": "EP-026",
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "priority": "P1",
       "blocked_by": [
         "US-092",
         "US-102"
       ],
-      "started_at": null,
+      "started_at": "2026-12-06",
       "completed_at": null,
-      "reviewed_at": null
+      "reviewed_at": "2026-12-06"
     },
     {
       "id": "US-118",
